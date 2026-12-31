@@ -6,80 +6,60 @@ const RadialSlice: React.FC<RadialSliceProps> = ({
   percentage,
   details,
   icon,
-  sliceColor = '#10b981',
-  trackColor = '#e2e8f0',
-  textColor = 'text-slate-700 dark:text-slate-300', 
-  mainValueColor, 
+  sliceColor = '#34d399',
+  trackColor = '#27272a',
+  mainValueColor,
   isMaximized = false,
   sizeClassName,
   decimalPlaces,
 }) => {
-  const clampedPercentage = Math.max(0, Math.min(100, percentage));
-  const viewBoxSize = 100;
-  const outerRadius = 40; 
-  const centerX = viewBoxSize / 2;
-  const centerY = viewBoxSize / 2;
-
-  const progressCircleRadius = outerRadius / 2;
-  const circumference = 2 * Math.PI * progressCircleRadius;
-  const strokeDashoffset = circumference * (1 - clampedPercentage / 100);
-
-  const percentageColor = mainValueColor || sliceColor;
-  
-  const progressCircleClassName = 'transition-all duration-150 ease-out';
-
-  const defaultSizeClass = "w-32 h-32 sm:w-36 sm:h-36";
-  const containerSizeClass = sizeClassName || defaultSizeClass;
-
-  const labelTextSize = isMaximized ? 'text-xl sm:text-2xl' : 'text-sm sm:text-md';
-  const iconSize = isMaximized ? 'w-8 h-8' : 'w-5 h-5 sm:w-6 sm:h-6';
-  const percentTextSize = isMaximized ? 'text-4xl sm:text-5xl' : 'text-xl sm:text-2xl';
-  const detailTextSize = isMaximized ? 'text-lg' : 'text-xs';
+  const clamped = Math.max(0, Math.min(100, percentage));
+  const outerR = 40;
+  const strokeR = outerR / 2;
+  const circ = 2 * Math.PI * strokeR;
+  const dashOffset = circ * (1 - clamped / 100);
+  const valueColor = mainValueColor || sliceColor;
+  const containerSize = sizeClassName || (isMaximized ? 'w-60 h-60 sm:w-72 sm:h-72' : 'w-32 h-32 sm:w-36 sm:h-36');
 
   return (
-    <div className={`p-4 flex flex-col items-center ${textColor} w-full`}>
-      <div className="flex items-center space-x-2 mb-3">
-        {icon && <span className={iconSize}>{icon}</span>}
-        <span className={`${labelTextSize} font-bold uppercase tracking-wide`}>{label}</span>
+    <div className={`${isMaximized ? 'w-full' : 'p-5'} flex flex-col items-center gap-4`}>
+      <div className={`flex items-center gap-2 ${isMaximized ? '' : 'self-start pr-20'}`}>
+        {icon && <span style={{ color: sliceColor }}>{icon}</span>}
+        <span className={`font-display font-semibold text-[var(--fg)] ${isMaximized ? 'text-2xl sm:text-3xl' : 'text-sm sm:text-base'}`}>
+          {label}
+        </span>
       </div>
 
-      <div className={`relative ${containerSizeClass}`}>
-        <svg viewBox={`0 0 ${viewBoxSize} ${viewBoxSize}`} className="w-full h-full drop-shadow-md">
-          <circle
-            cx={centerX}
-            cy={centerY}
-            r={outerRadius}
-            fill={trackColor}
-            className="opacity-60"
-          />
-          
-          {clampedPercentage > 0.001 && ( 
+      <div className={`relative ${containerSize}`}>
+        <svg viewBox="0 0 100 100" className="w-full h-full">
+          <circle cx="50" cy="50" r={outerR} fill={trackColor} />
+          {clamped > 0.01 && (
             <circle
-              cx={centerX}
-              cy={centerY}
-              r={progressCircleRadius} 
+              cx="50"
+              cy="50"
+              r={strokeR}
               fill="none"
               stroke={sliceColor}
-              strokeWidth={outerRadius} 
-              strokeDasharray={circumference}
-              strokeDashoffset={strokeDashoffset}
-              transform={`rotate(-90 ${centerX} ${centerY})`} 
-              className={progressCircleClassName}
-              strokeLinecap="butt" 
+              strokeWidth={outerR}
+              strokeDasharray={circ}
+              strokeDashoffset={dashOffset}
+              transform="rotate(-90 50 50)"
             />
           )}
         </svg>
       </div>
-      <div 
-        className={`${percentTextSize} font-bold mt-2 font-mono`}
-        style={{ color: percentageColor }}
+
+      <div
+        className={`font-mono font-semibold tabular-nums ${isMaximized ? 'text-4xl sm:text-5xl' : 'text-xl sm:text-2xl'}`}
+        style={{ color: valueColor }}
       >
-        {clampedPercentage.toFixed(decimalPlaces)}%
+        {clamped.toFixed(decimalPlaces)}%
       </div>
-      
+
       {details && (
-        <div className={`mt-3 ${detailTextSize} text-center space-y-1 w-full ${textColor} opacity-80`}>
-          <p><span className="font-semibold opacity-70">Remaining:</span> <span className="font-mono">{details.remaining}</span></p>
+        <div className={`w-full flex items-center justify-between gap-2 text-xs font-mono tabular-nums ${isMaximized ? 'max-w-md pt-4 border-t border-[var(--border)] text-sm' : 'pt-3 border-t border-[var(--border)]'}`}>
+          <span className="text-[var(--fg-muted)] truncate">{details.elapsed}</span>
+          <span className="text-[var(--fg-subtle)] shrink-0">{details.remaining} left</span>
         </div>
       )}
     </div>

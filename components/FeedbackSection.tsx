@@ -1,7 +1,6 @@
-
 import React, { useState } from 'react';
 import { FeedbackSectionProps, RatingCounts } from '../types';
-import { HeartIcon, StarIcon } from './Icons'; // Import HeartIcon and StarIcon
+import { HeartIcon, StarIcon } from './Icons';
 
 const FeedbackSection: React.FC<FeedbackSectionProps> = ({
   feedbackData,
@@ -12,96 +11,144 @@ const FeedbackSection: React.FC<FeedbackSectionProps> = ({
   appTheme,
 }) => {
   const [hoverRating, setHoverRating] = useState(0);
-
   const { likeCount, hasLiked, ratingCounts, userRating } = feedbackData;
 
-  const calculateAverageRating = (counts: RatingCounts): { average: number; total: number } => {
-    let totalRatingSum = 0;
-    let totalRatingsCount = 0;
-    for (let i = 1; i <= 5; i++) {
-      const count = counts[i as keyof RatingCounts] || 0;
-      totalRatingSum += i * count;
-      totalRatingsCount += count;
-    }
-    return {
-      average: totalRatingsCount > 0 ? totalRatingSum / totalRatingsCount : 0,
-      total: totalRatingsCount,
-    };
-  };
-
-  const { average, total: totalRatings } = calculateAverageRating(ratingCounts);
-
-  const likeButtonClass = `p-2 rounded-full transition-colors duration-200 ease-in-out
-    ${hasLiked
-      ? 'text-red-500 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/50'
-      : 'text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
-    }`;
-  
-  const starColor = appTheme === 'dark' ? 'text-yellow-400' : 'text-yellow-500';
-  // const starMutedColor = appTheme === 'dark' ? 'text-slate-500' : 'text-slate-400'; // This variable was unused
+  let totalSum = 0;
+  let totalRatings = 0;
+  for (let i = 1; i <= 5; i++) {
+    const count = ratingCounts[i as keyof RatingCounts] || 0;
+    totalSum += i * count;
+    totalRatings += count;
+  }
+  const average = totalRatings > 0 ? totalSum / totalRatings : 0;
 
   return (
-    <div className="space-y-8 p-2 sm:p-4">
+    <div className="space-y-4">
       {error && (
-        <div className="p-3 mb-4 text-sm text-red-700 bg-red-100 rounded-lg dark:bg-red-800/30 dark:text-red-400" role="alert">
-          <span className="font-medium">Error:</span> {error}
+        <div
+          role="alert"
+          className="p-4 rounded-2xl bg-[var(--surface)] border border-amber-500/40 text-xs text-amber-400"
+        >
+          {error}
         </div>
       )}
 
-      {/* Like Section */}
-      <div className="text-center">
-        <h2 className="text-xl font-semibold text-slate-700 dark:text-slate-200 mb-3">
-          Enjoying the App?
-        </h2>
-        <button
-          onClick={onLikeToggle}
-          disabled={isLoading}
-          className="inline-flex items-center space-x-2 px-4 py-2 rounded-lg transition-all duration-150 ease-out group focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2 dark:focus:ring-offset-slate-800 disabled:opacity-50 disabled:cursor-not-allowed"
-          aria-pressed={hasLiked}
-          aria-label={hasLiked ? "Unlike the app" : "Like the app"}
-        >
-          <HeartIcon className={`w-7 h-7 sm:w-8 sm:h-8 ${likeButtonClass} group-hover:scale-110`} color={hasLiked ? (appTheme === 'dark' ? '#f43f5e' : '#ef4444') : (appTheme === 'dark' ? '#64748b' : '#94a3b8')} />
-          <span className={`text-sm font-medium ${appTheme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
-            {isLoading ? 'Updating...' : (likeCount.toLocaleString() + (hasLiked ? ' Liked!' : ' Likes'))}
-          </span>
-        </button>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {/* Likes Card */}
+        <div className="p-6 rounded-2xl bg-[var(--surface)] border border-[var(--border)] flex flex-col justify-between gap-6">
+          <div>
+            <h2 className="font-display text-base font-semibold text-[var(--fg)]">
+              Show Appreciation
+            </h2>
+            <p className="text-xs text-[var(--fg-muted)] mt-1">
+              Let others know if you enjoy tracking time here.
+            </p>
+          </div>
+
+          <div className="flex items-end justify-between gap-4">
+            <div className="font-mono text-4xl font-semibold tabular-nums text-[var(--fg)] leading-none">
+              {likeCount.toLocaleString()}
+              <span className="block text-xs font-sans font-normal text-[var(--fg-subtle)] mt-1.5">
+                {likeCount === 1 ? 'total like' : 'total likes'}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={onLikeToggle}
+              disabled={isLoading}
+              aria-pressed={hasLiked}
+              aria-label={hasLiked ? 'Remove like' : 'Like Time Flux'}
+              className={`min-h-[44px] px-4 rounded-xl border inline-flex items-center gap-2 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                hasLiked
+                  ? 'bg-rose-500/15 border-rose-500/40 text-rose-400'
+                  : 'bg-[var(--bg)] border-[var(--border-strong)] text-[var(--fg)] hover:border-rose-500/40'
+              }`}
+            >
+              <HeartIcon
+                className="w-4 h-4"
+                color={hasLiked ? '#f43f5e' : appTheme === 'dark' ? '#a1a1aa' : '#52525b'}
+              />
+              <span>{isLoading ? 'Saving...' : hasLiked ? 'Liked' : 'Like'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Ratings Card */}
+        <div className="p-6 rounded-2xl bg-[var(--surface)] border border-[var(--border)] flex flex-col justify-between gap-6">
+          <div>
+            <h2 className="font-display text-base font-semibold text-[var(--fg)]">
+              Rate Time Flux
+            </h2>
+            <p className="text-xs text-[var(--fg-muted)] mt-1">
+              {totalRatings > 0
+                ? `${average.toFixed(1)} average from ${totalRatings.toLocaleString()} ${totalRatings === 1 ? 'rating' : 'ratings'}`
+                : 'Be the first to rate your experience.'}
+            </p>
+          </div>
+
+          <div className="space-y-4">
+            <div
+              className="flex items-center gap-1"
+              onMouseLeave={() => setHoverRating(0)}
+              role="group"
+              aria-label="Star rating"
+            >
+              {[1, 2, 3, 4, 5].map((star) => {
+                const isFilled = (hoverRating || userRating) >= star;
+                return (
+                  <button
+                    key={star}
+                    type="button"
+                    onClick={() => onRate(star)}
+                    onMouseEnter={() => setHoverRating(star)}
+                    disabled={isLoading}
+                    aria-label={`Rate ${star} out of 5 stars`}
+                    className="w-11 h-11 rounded-xl hover:bg-[var(--surface-elevated)] flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <StarIcon
+                      className="w-6 h-6"
+                      color={isFilled ? '#fbbf24' : appTheme === 'dark' ? '#3f3f46' : '#cbd5e1'}
+                      filled={isFilled}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
+            {userRating > 0 && (
+              <p className="text-xs font-mono tabular-nums text-[var(--fg-subtle)]">
+                Your rating: {userRating}/5
+              </p>
+            )}
+          </div>
+        </div>
       </div>
 
-      {/* Rating Section */}
-      <div className="text-center">
-        <h2 className="text-xl font-semibold text-slate-700 dark:text-slate-200 mb-3">
-          Rate Your Experience
-        </h2>
-        <div className="flex justify-center items-center space-x-1 mb-2" onMouseLeave={() => setHoverRating(0)}>
-          {[1, 2, 3, 4, 5].map((star) => (
-            <button
-              key={star}
-              onClick={() => onRate(star)}
-              onMouseEnter={() => setHoverRating(star)}
-              disabled={isLoading}
-              className="p-1.5 sm:p-2 rounded-full transition-transform duration-150 ease-out hover:scale-125 focus:outline-none focus:ring-1 focus:ring-yellow-500 dark:focus:ring-yellow-300 disabled:opacity-50 disabled:cursor-not-allowed"
-              aria-label={`Rate ${star} out of 5 stars`}
-            >
-              <StarIcon
-                className="w-6 h-6 sm:w-7 sm:h-7"
-                color={appTheme === 'dark' ? '#facc15' : '#f59e0b'} // yellow-400 dark, amber-500 light
-                filled={(hoverRating || userRating) >= star}
-              />
-            </button>
-          ))}
+      {/* Distribution Breakdown */}
+      {totalRatings > 0 && (
+        <div className="p-5 sm:p-6 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-2.5">
+          <h3 className="font-display text-xs font-semibold uppercase tracking-wider text-[var(--fg-subtle)] mb-3">
+            Rating Breakdown
+          </h3>
+          {[5, 4, 3, 2, 1].map((star) => {
+            const count = ratingCounts[star as keyof RatingCounts] || 0;
+            const pct = totalRatings > 0 ? (count / totalRatings) * 100 : 0;
+            return (
+              <div key={star} className="flex items-center gap-3 text-xs font-mono tabular-nums">
+                <span className="w-8 text-[var(--fg-muted)] shrink-0">{star}★</span>
+                <div className="flex-1 h-2 rounded-full bg-[var(--track)] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-amber-400 transition-[width] duration-300"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+                <span className="w-10 text-right text-[var(--fg-subtle)] shrink-0">{count}</span>
+              </div>
+            );
+          })}
         </div>
-        {isLoading && <p className="text-xs text-slate-500 dark:text-slate-400">Submitting rating...</p>}
-        {!isLoading && totalRatings > 0 && (
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Average: {average.toFixed(1)}/5 ({totalRatings.toLocaleString()} rating{totalRatings === 1 ? '' : 's'})
-          </p>
-        )}
-         {!isLoading && totalRatings === 0 && (
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Be the first to rate!
-          </p>
-        )}
-      </div>
+      )}
     </div>
   );
 };

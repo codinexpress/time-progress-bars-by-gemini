@@ -1,44 +1,43 @@
-
 import { useEffect, useCallback } from 'react';
 import { useLocalStorage } from './useLocalStorage';
-import { AppSettings, SectionId, Theme, TimeUnitId, VisualizationMode } from '../types';
-import { getUrlParam, setUrlParam } from '../utils/urlUtils';
+import { AppSettings, SectionId, Theme, TimeUnitId } from '../types';
 import { DEFAULT_PROGRESS_CONFIGS } from '../config/progressConfig';
+import { DEFAULT_BIRTH_DATE } from '../utils/timeMath';
+import { parseDeepLink } from '../utils/deepLinks';
 
 const defaultAppSettings: AppSettings = {
-  theme: 'light',
+  theme: 'dark',
   weekStartDay: 0,
   visualizationMode: 'bars',
   updateIntervalMs: 100,
   customColors: {},
   globalDecimalPlaces: 2,
   decimalPlaceOverrides: {},
-  birthDate: '1990-01-01',
+  birthDate: DEFAULT_BIRTH_DATE,
   timezone: 'auto',
   hiddenUnits: [],
   hiddenSections: [],
 };
 
-const isValidMode = (mode: string | null): mode is VisualizationMode => {
-  const validModes = ['bars', 'orbits', 'pixels', 'spiral', 'hourglass', 'radialSlice'];
-  return mode !== null && validModes.includes(mode);
-};
-
 export const useAppSettings = () => {
-  // Initialize with logic to detect system preference if no storage exists.
   const [storedSettings, setSettings] = useLocalStorage<AppSettings>('temporalFluxSettings', (() => {
     if (typeof window !== 'undefined') {
+      const urlState = parseDeepLink(window.location.pathname, window.location.search);
       const storedThemeKey = localStorage.getItem('theme') as Theme | null;
-      const systemPrefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      
-      let initialTheme: Theme = 'light';
-      if (storedThemeKey === 'dark' || storedThemeKey === 'light') {
+      let initialTheme: Theme = 'dark';
+      if (urlState.theme) {
+        initialTheme = urlState.theme;
+      } else if (storedThemeKey === 'light' || storedThemeKey === 'dark') {
         initialTheme = storedThemeKey;
-      } else if (systemPrefersDark) {
-        initialTheme = 'dark';
       }
-      
-      return { ...defaultAppSettings, theme: initialTheme };
+      return {
+        ...defaultAppSettings,
+        theme: initialTheme,
+        visualizationMode: urlState.mode || defaultAppSettings.visualizationMode,
+        timezone: urlState.tz || defaultAppSettings.timezone,
+        weekStartDay: urlState.weekStart ?? defaultAppSettings.weekStartDay,
+        birthDate: urlState.birth || defaultAppSettings.birthDate,
+      };
     }
     return defaultAppSettings;
   })());
@@ -46,136 +45,168 @@ export const useAppSettings = () => {
   const settings: AppSettings = {
     ...defaultAppSettings,
     ...storedSettings,
-    customColors: storedSettings?.customColors || defaultAppSettings.customColors,
-    decimalPlaceOverrides: storedSettings?.decimalPlaceOverrides || defaultAppSettings.decimalPlaceOverrides,
-    birthDate: storedSettings?.birthDate || defaultAppSettings.birthDate,
-    timezone: storedSettings?.timezone || defaultAppSettings.timezone,
+    customColors: storedSettings?.customColors || {},
+    decimalPlaceOverrides: storedSettings?.decimalPlaceOverrides || {},
+    birthDate: storedSettings?.birthDate || DEFAULT_BIRTH_DATE,
+    timezone: storedSettings?.timezone || 'auto',
     hiddenUnits: Array.isArray(storedSettings?.hiddenUnits) ? storedSettings.hiddenUnits : [],
     hiddenSections: Array.isArray(storedSettings?.hiddenSections) ? storedSettings.hiddenSections : [],
   };
 
-  // Sync URL -> State on mount (Deep linking priority)
-  // This overrides LocalStorage if a URL parameter is present on load.
+  // Apply URL overrides on initial load only (subsequent URL changes flow via App.tsx)
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const urlMode = getUrlParam('mode');
-      if (isValidMode(urlMode) && urlMode !== storedSettings.visualizationMode) {
-        setSettings(prev => ({ ...prev, visualizationMode: urlMode as VisualizationMode }));
+    if (typeof window === 'undefined') return;
+    const urlState = parseDeepLink(window.location.pathname, window.location.search);
+    setSettings((prev) => {
+      const base = { ...defaultAppSettings, ...prev };
+      let changed = false;
+      const next = { ...base };
+      if (urlState.mode && urlState.mode !== base.visualizationMode) {
+        next.visualizationMode = urlState.mode;
+        changed = true;
       }
-    }
-  }, []); // Run once on mount
+      if (urlState.theme && urlState.theme !== base.theme) {
+        next.theme = urlState.theme;
+        changed = true;
+      }
+      if (urlState.tz && urlState.tz !== base.timezone) {
+        next.timezone = urlState.tz;
+        changed = true;
+      }
+      if (urlState.weekStart !== null && urlState.weekStart !== base.weekStartDay) {
+        next.weekStartDay = urlState.weekStart;
+        changed = true;
+      }
+      if (urlState.birth && urlState.birth !== base.birthDate) {
+        next.birthDate = urlState.birth;
+        changed = true;
+      }
+      if (urlState.color && urlState.item && base.customColors[urlState.item] !== urlState.color) {
+        next.customColors = { ...base.customColors, [urlState.item]: urlState.color };
+        changed = true;
+      }
+      return changed ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  // Sync State -> URL when changes occur
+  // Apply theme class and mobile status-bar theme-color
   useEffect(() => {
-    setUrlParam('mode', settings.visualizationMode);
-  }, [settings.visualizationMode]);
-
-  // Effect to apply theme to document
-  useEffect(() => {
+    const root = document.documentElement;
     if (settings.theme === 'dark') {
-      document.documentElement.classList.add('dark');
+      root.classList.add('dark');
     } else {
-      document.documentElement.classList.remove('dark');
+      root.classList.remove('dark');
     }
-    localStorage.setItem('theme', settings.theme);
+    try {
+      localStorage.setItem('theme', settings.theme);
+    } catch {
+      // Ignore storage errors
+    }
+    const meta = document.getElementById('theme-color-meta');
+    if (meta) {
+      meta.setAttribute('content', settings.theme === 'dark' ? '#000000' : '#F8FAFC');
+    }
   }, [settings.theme]);
 
-  const updateSetting = useCallback(<K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
-    setSettings(prev => ({ ...defaultAppSettings, ...prev, [key]: value }));
-  }, [setSettings]);
+  const updateSetting = useCallback(
+    <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
+      setSettings((prev) => ({ ...defaultAppSettings, ...prev, [key]: value }));
+    },
+    [setSettings],
+  );
 
-  const updateColor = useCallback((unitId: string, colorHex: string) => {
-    setSettings(prev => {
-      const base = { ...defaultAppSettings, ...prev };
-      return {
-        ...base,
-        customColors: {
-          ...(base.customColors || {}),
-          [unitId]: colorHex,
+  const updateColor = useCallback(
+    (unitId: TimeUnitId, colorHex: string) => {
+      setSettings((prev) => {
+        const base = { ...defaultAppSettings, ...prev };
+        return {
+          ...base,
+          customColors: { ...base.customColors, [unitId]: colorHex },
+        };
+      });
+    },
+    [setSettings],
+  );
+
+  const updateDecimalOverride = useCallback(
+    (unitId: TimeUnitId, value: number | null) => {
+      setSettings((prev) => {
+        const base = { ...defaultAppSettings, ...prev };
+        const nextOverrides = { ...base.decimalPlaceOverrides };
+        if (value === null || Number.isNaN(value)) {
+          delete nextOverrides[unitId];
+        } else {
+          nextOverrides[unitId] = Math.max(0, Math.min(12, value));
         }
-      };
-    });
-  }, [setSettings]);
+        return { ...base, decimalPlaceOverrides: nextOverrides };
+      });
+    },
+    [setSettings],
+  );
 
-  const updateDecimalOverride = useCallback((unitId: TimeUnitId, value: number | null) => {
-    setSettings(prev => {
-      const base = { ...defaultAppSettings, ...prev };
-      const newOverrides = { ...(base.decimalPlaceOverrides || {}) };
-      if (value === null) {
-        delete newOverrides[unitId];
-      } else {
-        newOverrides[unitId] = value;
-      }
-      return { ...base, decimalPlaceOverrides: newOverrides };
-    });
-  }, [setSettings]);
+  const toggleUnitVisibility = useCallback(
+    (unitId: TimeUnitId) => {
+      setSettings((prev) => {
+        const base = { ...defaultAppSettings, ...prev };
+        const current = Array.isArray(base.hiddenUnits) ? base.hiddenUnits : [];
+        const next = current.includes(unitId) ? current.filter((id) => id !== unitId) : [...current, unitId];
+        return { ...base, hiddenUnits: next };
+      });
+    },
+    [setSettings],
+  );
 
-  const toggleUnitVisibility = useCallback((unitId: TimeUnitId) => {
-    setSettings(prev => {
-      const base = { ...defaultAppSettings, ...prev };
-      const currentHidden = Array.isArray(base.hiddenUnits) ? base.hiddenUnits : [];
-      const isHidden = currentHidden.includes(unitId);
-      const nextHidden = isHidden 
-        ? currentHidden.filter(id => id !== unitId)
-        : [...currentHidden, unitId];
-      return { ...base, hiddenUnits: nextHidden };
-    });
-  }, [setSettings]);
-
-  const toggleSectionVisibility = useCallback((sectionId: SectionId) => {
-    setSettings(prev => {
-      const base = { ...defaultAppSettings, ...prev };
-      const currentHidden = Array.isArray(base.hiddenSections) ? base.hiddenSections : [];
-      const isHidden = currentHidden.includes(sectionId);
-      const nextHidden = isHidden
-        ? currentHidden.filter(s => s !== sectionId)
-        : [...currentHidden, sectionId];
-      return { ...base, hiddenSections: nextHidden };
-    });
-  }, [setSettings]);
+  const toggleSectionVisibility = useCallback(
+    (sectionId: SectionId) => {
+      setSettings((prev) => {
+        const base = { ...defaultAppSettings, ...prev };
+        const current = Array.isArray(base.hiddenSections) ? base.hiddenSections : [];
+        const next = current.includes(sectionId) ? current.filter((s) => s !== sectionId) : [...current, sectionId];
+        return { ...base, hiddenSections: next };
+      });
+    },
+    [setSettings],
+  );
 
   const showAllCards = useCallback(() => {
-    setSettings(prev => ({
+    setSettings((prev) => ({
       ...defaultAppSettings,
       ...prev,
       hiddenUnits: [],
-      hiddenSections: []
+      hiddenSections: [],
     }));
   }, [setSettings]);
 
   const hideAllCards = useCallback(() => {
-    const allSections: SectionId[] = ['micro', 'cyclical', 'macro', 'mega'];
-    setSettings(prev => ({
+    setSettings((prev) => ({
       ...defaultAppSettings,
       ...prev,
-      hiddenSections: allSections
+      hiddenSections: ['micro', 'cyclical', 'macro', 'mega'],
     }));
   }, [setSettings]);
 
-  const showCategoryCards = useCallback((sectionId: SectionId) => {
-    const categoryUnitIds = DEFAULT_PROGRESS_CONFIGS.filter(c => c.section === sectionId).map(c => c.id);
-    setSettings(prev => {
-      const base = { ...defaultAppSettings, ...prev };
-      const currentHiddenSections = Array.isArray(base.hiddenSections) ? base.hiddenSections : [];
-      const currentHiddenUnits = Array.isArray(base.hiddenUnits) ? base.hiddenUnits : [];
-      return {
-        ...base,
-        hiddenSections: currentHiddenSections.filter(s => s !== sectionId),
-        hiddenUnits: currentHiddenUnits.filter(u => !categoryUnitIds.includes(u)),
-      };
-    });
-  }, [setSettings]);
+  const showCategoryCards = useCallback(
+    (sectionId: SectionId) => {
+      const ids = DEFAULT_PROGRESS_CONFIGS.filter((c) => c.section === sectionId).map((c) => c.id);
+      setSettings((prev) => {
+        const base = { ...defaultAppSettings, ...prev };
+        return {
+          ...base,
+          hiddenSections: base.hiddenSections.filter((s) => s !== sectionId),
+          hiddenUnits: base.hiddenUnits.filter((u) => !ids.includes(u)),
+        };
+      });
+    },
+    [setSettings],
+  );
 
   const resetColors = useCallback(() => {
-    setSettings(prev => ({ ...prev, customColors: {} }));
+    setSettings((prev) => ({ ...defaultAppSettings, ...prev, customColors: {} }));
   }, [setSettings]);
 
   const resetAllSettings = useCallback(() => {
-    const prefersDark = typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const theme = prefersDark ? 'dark' : 'light';
-    
-    // Reset state
-    setSettings({ ...defaultAppSettings, theme });
+    setSettings({ ...defaultAppSettings, theme: 'dark' });
   }, [setSettings]);
 
   return {
@@ -189,6 +220,6 @@ export const useAppSettings = () => {
     hideAllCards,
     showCategoryCards,
     resetColors,
-    resetAllSettings
+    resetAllSettings,
   };
 };

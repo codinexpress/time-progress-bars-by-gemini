@@ -1,106 +1,77 @@
+import {
+  buildDeepLinkUrl,
+  buildOgImageUrl,
+  escapeHtmlAttr,
+  getRouteMeta,
+  parseDeepLink,
+} from './utils/deepLinks';
+
 export const config = {
   matcher: [
-    /*
-     * Match all request paths except:
-     * - api routes
-     * - static files with extensions (.js, .css, .png, .jpg, .svg, .ico, .json, etc.)
-     */
     '/((?!api|_next|assets|static|.*\\..*).*)',
   ],
 };
 
-const UNIT_LABELS: Record<string, string> = {
-  second: 'Second',
-  minute: 'Minute',
-  hour: 'Hour',
-  heartbeat: 'Heartbeat',
-  day: 'Day',
-  daylight: 'Daylight',
-  week: 'Week',
-  moon: 'Moon Phase',
-  month: 'Month',
-  quarter: 'Quarter',
-  year: 'Year',
-  season: 'Season',
-  decade: 'Decade',
-  century: 'Century',
-  life: 'Life Expectancy',
-};
+function injectMetaTags(html: string, reqUrl: URL, origin: string): string {
+  const state = parseDeepLink(reqUrl.pathname, reqUrl.search);
+  const meta = getRouteMeta(state, Date.now());
+  const canonicalUrl = buildDeepLinkUrl({ ...state, v: null }, origin);
+  const ogImageUrl = buildOgImageUrl({ ...state, t: state.v ? null : Date.now() }, origin);
+
+  const safeTitle = escapeHtmlAttr(meta.title);
+  const safeDesc = escapeHtmlAttr(meta.description);
+  const safeImg = escapeHtmlAttr(ogImageUrl);
+  const safeCanonical = escapeHtmlAttr(canonicalUrl);
+  const safeAlt = escapeHtmlAttr(meta.ogImageAlt);
+
+  const replaceOrInsert = (source: string, regex: RegExp, replacement: string): string => {
+    if (regex.test(source)) return source.replace(regex, replacement);
+    return source.replace('</head>', `  ${replacement}\n</head>`);
+  };
+
+  let out = html;
+  out = replaceOrInsert(out, /<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`);
+  out = replaceOrInsert(out, /<meta\s+name=["']description["'][^>]*>/i, `<meta name="description" content="${safeDesc}">`);
+  out = replaceOrInsert(out, /<link\s+rel=["']canonical["'][^>]*>/i, `<link rel="canonical" href="${safeCanonical}">`);
+  out = replaceOrInsert(out, /<meta\s+property=["']og:title["'][^>]*>/i, `<meta property="og:title" content="${safeTitle}">`);
+  out = replaceOrInsert(out, /<meta\s+property=["']og:description["'][^>]*>/i, `<meta property="og:description" content="${safeDesc}">`);
+  out = replaceOrInsert(out, /<meta\s+property=["']og:url["'][^>]*>/i, `<meta property="og:url" content="${safeCanonical}">`);
+  out = replaceOrInsert(out, /<meta\s+property=["']og:image["'][^>]*>/i, `<meta property="og:image" content="${safeImg}">`);
+  out = replaceOrInsert(out, /<meta\s+property=["']og:image:secure_url["'][^>]*>/i, `<meta property="og:image:secure_url" content="${safeImg}">`);
+  out = replaceOrInsert(out, /<meta\s+property=["']og:image:type["'][^>]*>/i, `<meta property="og:image:type" content="image/png">`);
+  out = replaceOrInsert(out, /<meta\s+property=["']og:image:alt["'][^>]*>/i, `<meta property="og:image:alt" content="${safeAlt}">`);
+  out = replaceOrInsert(out, /<meta\s+name=["']twitter:title["'][^>]*>/i, `<meta name="twitter:title" content="${safeTitle}">`);
+  out = replaceOrInsert(out, /<meta\s+name=["']twitter:description["'][^>]*>/i, `<meta name="twitter:description" content="${safeDesc}">`);
+  out = replaceOrInsert(out, /<meta\s+name=["']twitter:image["'][^>]*>/i, `<meta name="twitter:image" content="${safeImg}">`);
+  out = replaceOrInsert(out, /<meta\s+name=["']twitter:image:alt["'][^>]*>/i, `<meta name="twitter:image:alt" content="${safeAlt}">`);
+  return out;
+}
 
 export default async function middleware(request: Request) {
   const url = new URL(request.url);
-  const item = url.searchParams.get('item') || url.searchParams.get('unit');
-  const tz = url.searchParams.get('tz') || url.searchParams.get('offset') || url.searchParams.get('tzOffset');
-  const t = url.searchParams.get('t') || url.searchParams.get('ts') || url.searchParams.get('time') || String(Date.now());
-  const v = url.searchParams.get('v') || url.searchParams.get('nonce') || '';
-  const mode = url.searchParams.get('mode') || '';
-  const theme = url.searchParams.get('theme') || '';
-  const tab = url.searchParams.get('tab') || '';
 
   try {
     const indexUrl = new URL('/index.html', request.url);
     const originResponse = await fetch(indexUrl);
-    if (!originResponse.ok) {
-      return;
-    }
-    let html = await originResponse.text();
+    if (!originResponse.ok) return;
 
-    const host = request.headers.get('host') || url.host;
-    const proto = request.headers.get('x-forwarded-proto') || 'https';
+    const rawHtml = await originResponse.text();
+    const host = request.headers.get('x-forwarded-host') || request.headers.get('host') || url.host;
+    const proto = request.headers.get('x-forwarded-proto') || (host.includes('localhost') ? 'http' : 'https');
     const origin = `${proto}://${host}`;
-
-    let title = 'Time Flux - Real-Time Existence Tracker';
-    let description = 'Visualize the flow of existence across second, minute, hour, day, week, month, year, decade, and century with live progress bars.';
-
-    if (item) {
-      if (UNIT_LABELS[item.toLowerCase()]) {
-        const unitName = UNIT_LABELS[item.toLowerCase()];
-        title = `${unitName} Progress - Time Flux`;
-        description = `Live real-time progress tracker for the current ${unitName.toLowerCase()} on Time Flux.`;
-      } else {
-        const formatted = item.charAt(0).toUpperCase() + item.slice(1);
-        title = `${formatted} Progress - Time Flux`;
-        description = `Live real-time progress tracker for ${formatted} on Time Flux.`;
-      }
-    }
-
-    const ogParams = new URLSearchParams();
-    if (item) ogParams.set('item', item);
-    if (mode) ogParams.set('mode', mode);
-    if (theme) ogParams.set('theme', theme);
-    if (tab) ogParams.set('tab', tab);
-    if (tz) ogParams.set('tz', tz);
-    if (t) ogParams.set('t', t);
-    if (v) ogParams.set('v', v);
-
-    const ogParamString = ogParams.toString();
-    const ogImageUrl = `${origin}/api/og${ogParamString ? `?${ogParamString}` : ''}`;
-    const canonicalUrl = `${origin}${url.pathname}${url.search}`;
-
-    // Replace meta tags in HTML
-    html = html
-      .replace(/<title>.*?<\/title>/gi, `<title>${title}</title>`)
-      .replace(/<meta\s+property=["']og:title["']\s+content=["'].*?["']\s*\/?>/gi, `<meta property="og:title" content="${title}">`)
-      .replace(/<meta\s+property=["']og:description["']\s+content=["'].*?["']\s*\/?>/gi, `<meta property="og:description" content="${description}">`)
-      .replace(/<meta\s+property=["']og:image["']\s+content=["'].*?["']\s*\/?>/gi, `<meta property="og:image" content="${ogImageUrl}">`)
-      .replace(/<meta\s+property=["']og:image:secure_url["']\s+content=["'].*?["']\s*\/?>/gi, `<meta property="og:image:secure_url" content="${ogImageUrl}">`)
-      .replace(/<meta\s+property=["']og:url["']\s+content=["'].*?["']\s*\/?>/gi, `<meta property="og:url" content="${canonicalUrl}">`)
-      .replace(/<meta\s+name=["']twitter:title["']\s+content=["'].*?["']\s*\/?>/gi, `<meta name="twitter:title" content="${title}">`)
-      .replace(/<meta\s+name=["']twitter:description["']\s+content=["'].*?["']\s*\/?>/gi, `<meta name="twitter:description" content="${description}">`)
-      .replace(/<meta\s+name=["']twitter:image["']\s+content=["'].*?["']\s*\/?>/gi, `<meta name="twitter:image" content="${ogImageUrl}">`);
+    const html = injectMetaTags(rawHtml, url, origin);
 
     return new Response(html, {
       status: 200,
       headers: {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-cache, no-store, must-revalidate, max-age=0, s-maxage=0',
-        'pragma': 'no-cache',
-        'expires': '0',
+        pragma: 'no-cache',
+        expires: '0',
         'x-robots-tag': 'all',
       },
     });
-  } catch (e) {
-    // If any error occurs, let default pipeline proceed
+  } catch {
     return;
   }
 }

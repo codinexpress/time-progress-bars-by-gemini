@@ -1,94 +1,224 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { ProgressItemConfig, AppSettings } from '../types';
-import { 
-  XMarkIcon, 
-  CopyIcon, 
-  CheckIcon, 
-  ExternalLinkIcon, 
-  ImageIcon, 
+import {
+  AppSettings,
+  CommunitySubTab,
+  CustomizeSubTab,
+  NavTab,
+  ProgressItemConfig,
+  ScaleFilter,
+  ShareIntent,
+} from '../types';
+import {
+  XMarkIcon,
+  CopyIcon,
+  CheckIcon,
+  ExternalLinkIcon,
+  ImageIcon,
   RefreshIcon,
   TwitterXIcon,
   FacebookIcon,
   WhatsAppIcon,
   TelegramIcon,
   LinkedInIcon,
-  RedditIcon
+  RedditIcon,
 } from './Icons';
-import { 
-  getOgImageUrl, 
-  getSocialShareLinks, 
+import {
+  buildDeepLinkUrl,
+  getRouteMeta,
+} from '../utils/deepLinks';
+import {
+  getSocialShareLinks,
   getPlatformDebuggerLinks,
   resolveTimezoneOffset,
   getTimezoneDisplayName,
-  formatUtcOffsetString, 
+  formatUtcOffsetString,
   formatUtcOffsetLabel,
-  generateCacheNonce
+  generateCacheNonce,
 } from '../utils/ogUtils';
-import { 
-  generateSvgOgImage, 
-  svgToDataUrl, 
-  svgToPngBlob 
+import {
+  generateSvgOgImage,
+  svgToDataUrl,
+  svgToPngBlob,
 } from '../utils/svgOgGenerator';
+
+interface ShareRouteContext {
+  tab: NavTab;
+  customizeSubTab: CustomizeSubTab;
+  communitySubTab: CommunitySubTab;
+  scale: ScaleFilter;
+  focus: boolean;
+}
 
 interface ShareModalProps {
   config?: ProgressItemConfig | null;
   settings: AppSettings;
+  routeContext?: ShareRouteContext;
   isOpen: boolean;
   onClose: () => void;
+  onToast?: (message: string) => void;
 }
+
+const DEFAULT_ROUTE_CONTEXT: ShareRouteContext = {
+  tab: 'overview',
+  customizeSubTab: 'general',
+  communitySubTab: 'discussion',
+  scale: 'all',
+  focus: false,
+};
 
 const ShareModal: React.FC<ShareModalProps> = ({
   config,
   settings,
+  routeContext = DEFAULT_ROUTE_CONTEXT,
   isOpen,
   onClose,
+  onToast,
 }) => {
+  const [intent, setIntent] = useState<ShareIntent>(() => (config ? 'unit' : 'exact'));
   const [copied, setCopied] = useState(false);
   const [imageCopied, setImageCopied] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [showDebuggers, setShowDebuggers] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  
-  // High-entropy cache buster nonce
   const [shareNonce, setShareNonce] = useState(() => generateCacheNonce());
 
-  // Close on Escape key press
+  // Reset intent whenever modal reopens for a new target
+  useEffect(() => {
+    if (isOpen) {
+      setIntent(config ? 'unit' : 'exact');
+      setShareNonce(generateCacheNonce());
+    }
+  }, [isOpen, config?.id]);
+
+  // Close on Escape
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
+      if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  // Refresh snapshot when modal opens or user triggers it
   const handleRefreshSnapshot = useCallback(() => {
     setIsRefreshing(true);
     setShareNonce(generateCacheNonce());
-    setTimeout(() => setIsRefreshing(false), 250);
+    setTimeout(() => setIsRefreshing(false), 260);
   }, []);
 
-  // Compute Active Timezone Offset
   const offsetMinutes = resolveTimezoneOffset(settings.timezone);
   const tzOffsetString = formatUtcOffsetString(offsetMinutes);
   const tzLabel = formatUtcOffsetLabel(offsetMinutes);
   const tzDisplayName = getTimezoneDisplayName(settings.timezone);
 
-  // Pure Client-Side SVG Generation (Zero server dependencies, instantaneous rendering)
+  const intentOptions = useMemo((): { id: ShareIntent; label: string }[] => {
+    if (config) {
+      return [
+        { id: 'unit', label: `This metric` },
+        { id: 'exact', label: 'Exact view' },
+        { id: 'overview', label: 'Overview' },
+      ];
+    }
+    if (
+      routeContext.tab === 'overview' &&
+      routeContext.scale === 'all' &&
+      !routeContext.focus &&
+      settings.visualizationMode === 'bars'
+    ) {
+      return [{ id: 'overview', label: 'Live overview' }];
+    }
+    return [
+      { id: 'exact', label: 'Exact view' },
+      { id: 'overview', label: 'Overview' },
+    ];
+  }, [config, routeContext, settings.visualizationMode]);
+
+  // Build resolved deep-link state from selected share intent
+  const resolvedState = useMemo(() => {
+    if (intent === 'overview') {
+      return {
+        tab: 'overview' as NavTab,
+        customizeSubTab: 'general' as CustomizeSubTab,
+        communitySubTab: 'discussion' as CommunitySubTab,
+        item: null,
+        scale: 'all' as ScaleFilter,
+        mode: 'bars' as const,
+        theme: settings.theme,
+        tz: tzOffsetString,
+        weekStart: settings.weekStartDay,
+        birth: settings.birthDate,
+        color: null,
+        focus: false,
+        v: shareNonce,
+      };
+    }
+
+    if (intent === 'unit' && config) {
+      return {
+        tab: 'overview' as NavTab,
+        customizeSubTab: 'general' as CustomizeSubTab,
+        communitySubTab: 'discussion' as CommunitySubTab,
+        item: config.id,
+        scale: 'all' as ScaleFilter,
+        mode: settings.visualizationMode,
+        theme: settings.theme,
+        tz: tzOffsetString,
+        weekStart: settings.weekStartDay,
+        birth: settings.birthDate,
+        color: settings.customColors[config.id] || null,
+        focus: false,
+        v: shareNonce,
+      };
+    }
+
+    // Exact view (where the sharer currently is)
+    const activeItem = routeContext.tab === 'overview' ? config?.id || null : null;
+    return {
+      tab: routeContext.tab,
+      customizeSubTab: routeContext.customizeSubTab,
+      communitySubTab: routeContext.communitySubTab,
+      item: activeItem,
+      scale: routeContext.scale,
+      mode: settings.visualizationMode,
+      theme: settings.theme,
+      tz: tzOffsetString,
+      weekStart: settings.weekStartDay,
+      birth: settings.birthDate,
+      color: activeItem ? settings.customColors[activeItem] || null : null,
+      focus: routeContext.focus,
+      v: shareNonce,
+    };
+  }, [intent, config, routeContext, settings, tzOffsetString, shareNonce]);
+
+  const routeMeta = useMemo(() => {
+    return getRouteMeta(resolvedState, Date.now());
+  }, [resolvedState]);
+
+  const subForOg =
+    resolvedState.tab === 'customize'
+      ? resolvedState.customizeSubTab
+      : resolvedState.tab === 'community'
+      ? resolvedState.communitySubTab
+      : null;
+
   const clientSvgMarkup = useMemo(() => {
     if (!isOpen) return '';
     return generateSvgOgImage({
-      item: config?.id || null,
+      item: resolvedState.item,
+      tab: resolvedState.tab,
+      sub: subForOg,
+      scale: resolvedState.scale,
+      mode: resolvedState.mode,
       tz: tzOffsetString,
+      weekStart: resolvedState.weekStart,
+      birth: resolvedState.birth,
+      color: resolvedState.color,
+      theme: resolvedState.theme,
+      focus: resolvedState.focus,
       v: shareNonce,
-      theme: settings.theme,
-      birthDate: settings.birthDate,
     });
-  }, [isOpen, config?.id, tzOffsetString, shareNonce, settings.theme, settings.birthDate]);
+  }, [isOpen, resolvedState, subForOg, tzOffsetString, shareNonce]);
 
   const clientPreviewDataUrl = useMemo(() => {
     if (!clientSvgMarkup) return '';
@@ -98,92 +228,59 @@ const ShareModal: React.FC<ShareModalProps> = ({
   if (!isOpen) return null;
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
-
-  // Construct canonical shareable page link with timezone offset and cache-busting nonce
-  const deepLinkParams = new URLSearchParams();
-  if (config) {
-    deepLinkParams.set('item', config.id);
-  }
-  deepLinkParams.set('tz', tzOffsetString);
-  deepLinkParams.set('v', shareNonce);
-
-  const queryString = deepLinkParams.toString();
-  const shareableUrl = `${origin}${currentPath}${queryString ? `?${queryString}` : ''}`;
-
-  // Fallback / crawler Open Graph image URL
-  const ogImgUrl = getOgImageUrl({
-    item: config?.id || null,
-    mode: settings.visualizationMode,
-    theme: settings.theme,
-    tz: tzOffsetString,
-    v: shareNonce,
-  });
-
-  const shareTitle = config 
-    ? `${config.label} Progress - Time Flux`
-    : 'Time Flux - Real-Time Existence Tracker';
-
-  const shareText = config
-    ? `Check out the real-time progress of ${config.label} on Time Flux!`
-    : 'Track the flow of time in real-time across micro, cyclical, macro & mega scales!';
+  const shareableUrl = buildDeepLinkUrl(resolvedState, origin);
+  const bgHexForPng = settings.theme === 'light' ? '#F8FAFC' : '#000000';
 
   const socialLinks = getSocialShareLinks({
     url: shareableUrl,
-    title: shareTitle,
-    text: shareText,
+    title: routeMeta.title,
+    text: routeMeta.description,
   });
 
   const debuggerLinks = getPlatformDebuggerLinks(shareableUrl);
-
-  const snapshotDate = new Date();
-  const snapshotFormatted = snapshotDate.toLocaleTimeString('en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false
-  });
 
   const handleCopyLink = async () => {
     try {
       await navigator.clipboard.writeText(shareableUrl);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
-    } catch (e) {
-      console.error('Failed to copy link', e);
+      onToast?.('Share link copied');
+      setTimeout(() => setCopied(false), 2400);
+    } catch {
+      onToast?.('Could not copy link');
     }
   };
 
   const handleCopyImage = async () => {
     try {
       if (typeof window === 'undefined' || !navigator.clipboard || !window.ClipboardItem) {
-        throw new Error('ClipboardItem API not supported');
+        throw new Error('Clipboard image copy unavailable');
       }
-      const blob = await svgToPngBlob(clientSvgMarkup);
-      await navigator.clipboard.write([
-        new ClipboardItem({ 'image/png': blob })
-      ]);
+      const blob = await svgToPngBlob(clientSvgMarkup, 1200, 630, bgHexForPng);
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
       setImageCopied(true);
-      setTimeout(() => setImageCopied(false), 2500);
-    } catch (e) {
-      console.error('Failed to copy image to clipboard', e);
+      onToast?.('Preview image copied');
+      setTimeout(() => setImageCopied(false), 2400);
+    } catch {
+      onToast?.('Image copy not supported in this browser');
     }
   };
 
   const handleDownloadPng = async () => {
     try {
       setIsDownloading(true);
-      const blob = await svgToPngBlob(clientSvgMarkup);
+      const blob = await svgToPngBlob(clientSvgMarkup, 1200, 630, bgHexForPng);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `timeflux-${config?.id || 'overview'}-${shareNonce}.png`;
+      const slug = resolvedState.item || (resolvedState.scale !== 'all' ? resolvedState.scale : resolvedState.tab);
+      a.download = `timeflux-${slug}-${shareNonce}.png`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-    } catch (e) {
-      console.error('Failed to download PNG', e);
+      onToast?.('Downloaded 1200×630 PNG');
+    } catch {
+      onToast?.('Failed to export PNG');
     } finally {
       setIsDownloading(false);
     }
@@ -195,13 +292,15 @@ const ShareModal: React.FC<ShareModalProps> = ({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `timeflux-${config?.id || 'overview'}-${shareNonce}.svg`;
+      const slug = resolvedState.item || (resolvedState.scale !== 'all' ? resolvedState.scale : resolvedState.tab);
+      a.download = `timeflux-${slug}-${shareNonce}.svg`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-    } catch (e) {
-      console.error('Failed to download SVG', e);
+      onToast?.('Downloaded SVG card');
+    } catch {
+      onToast?.('Failed to export SVG');
     }
   };
 
@@ -209,333 +308,314 @@ const ShareModal: React.FC<ShareModalProps> = ({
     if (typeof navigator !== 'undefined' && navigator.share) {
       try {
         await navigator.share({
-          title: shareTitle,
-          text: shareText,
+          title: routeMeta.title,
+          text: routeMeta.description,
           url: shareableUrl,
         });
-      } catch (err) {
+      } catch {
         // User dismissed share sheet
       }
     }
   };
 
   const modalContent = (
-    <div 
-      id="share-modal-backdrop"
-      className="fixed inset-0 z-[100000] flex items-center justify-center p-3 sm:p-6 bg-slate-950/85 backdrop-blur-md animate-fadeIn"
+    <div
+      className="fixed inset-0 z-[100000] flex items-end md:items-center justify-center p-0 md:p-6 bg-black/80 backdrop-blur-md animate-fadeIn"
       onClick={onClose}
     >
-      <div 
-        id="share-modal-dialog"
-        className="w-full max-w-xl bg-slate-900 border border-slate-700/80 text-slate-100 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Share Time Flux"
         onClick={(e) => e.stopPropagation()}
+        className="w-full md:max-w-xl max-h-[92vh] rounded-t-3xl md:rounded-2xl bg-[var(--surface)] border-t md:border border-[var(--border-strong)] text-[var(--fg)] shadow-2xl overflow-hidden flex flex-col animate-sheetUp md:animate-fadeIn pb-safe"
       >
-        {/* Modal Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 bg-slate-900/80">
-          <div className="flex items-center space-x-2.5">
-            <div className="w-8 h-8 rounded-lg bg-sky-500/20 text-sky-400 flex items-center justify-center">
-              <ImageIcon className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="font-bold text-base text-slate-100">
-                {config ? `Share ${config.label}` : 'Share Time Flux'}
-              </h3>
-              <p className="text-xs text-slate-400">
-                Client-rendered Open Graph card with real-time preview
-              </p>
-            </div>
+        {/* Mobile sheet drag handle */}
+        <div className="md:hidden flex justify-center pt-2.5 pb-1">
+          <span className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+        </div>
+
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--border)]">
+          <div className="min-w-0 pr-3">
+            <h3 className="font-display text-base font-semibold text-[var(--fg)] truncate">
+              Share {resolvedState.item ? routeMeta.heading : 'Time Flux'}
+            </h3>
+            <p className="text-xs text-[var(--fg-subtle)] truncate mt-0.5">
+              {routeMeta.intentLabel} · {tzLabel}
+            </p>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 shrink-0">
             <button
+              type="button"
               onClick={handleRefreshSnapshot}
-              className={`p-1.5 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-slate-800 transition-all ${
-                isRefreshing ? 'rotate-180 text-sky-400' : ''
-              }`}
-              title="Refresh snapshot & generate new unique link"
+              className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-elevated)] transition-colors cursor-pointer"
+              title="Refresh preview snapshot"
+              aria-label="Refresh preview snapshot"
             >
-              <RefreshIcon className="w-4 h-4" />
+              <RefreshIcon className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
             </button>
             <button
+              type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
-              title="Close modal"
+              className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-elevated)] transition-colors cursor-pointer"
+              aria-label="Close share dialog"
             >
               <XMarkIcon className="w-5 h-5" />
             </button>
           </div>
         </div>
 
-        {/* Modal Body */}
+        {/* Scrollable Body */}
         <div className="p-5 overflow-y-auto space-y-5">
-          {/* Live Open Graph Preview Box - 100% Client-Side Rendered */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-2">
-                <span>Card Preview</span>
-                <span className="text-[10px] font-mono text-slate-500 font-normal">
-                  ({snapshotFormatted} • {tzLabel})
-                </span>
-              </span>
-              <div className="flex items-center gap-2.5">
-                <button
-                  onClick={handleRefreshSnapshot}
-                  className="text-xs font-medium text-sky-400 hover:text-sky-300 flex items-center gap-1 transition-colors"
-                  title="Generate a brand-new live image snapshot"
-                >
-                  <RefreshIcon className={`w-3 h-3 ${isRefreshing ? 'animate-spin' : ''}`} />
-                  <span>Fresh Snapshot</span>
-                </button>
+          {/* Share Intent Selector */}
+          {intentOptions.length > 1 && (
+            <div className="space-y-1.5">
+              <span className="text-xs font-medium text-[var(--fg-muted)]">What to share</span>
+              <div
+                className="inline-flex w-full p-1 rounded-xl bg-[var(--bg)] border border-[var(--border)]"
+                role="tablist"
+                aria-label="Share intent"
+              >
+                {intentOptions.map((opt) => {
+                  const isActive = intent === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      onClick={() => setIntent(opt.id)}
+                      className={`flex-1 min-h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-[var(--surface-elevated)] text-[var(--fg)] border border-[var(--border-strong)]'
+                          : 'text-[var(--fg-muted)] hover:text-[var(--fg)] border border-transparent'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
-            
-            {/* Aspect 1.91:1 Card container */}
-            <div className="relative rounded-xl overflow-hidden border border-slate-700 bg-slate-950 shadow-inner group">
+          )}
+
+          {/* 1200×630 Live Card Preview */}
+          <div className="space-y-2.5">
+            <div className="relative rounded-xl overflow-hidden border border-[var(--border-strong)] bg-[var(--bg)]">
               <img
-                key={shareNonce}
+                key={`${shareNonce}-${intent}`}
                 src={clientPreviewDataUrl}
-                alt={shareTitle}
-                className="w-full h-auto aspect-[1.91/1] object-cover transition-transform duration-300 group-hover:scale-[1.005]"
+                alt={routeMeta.ogImageAlt}
+                className="w-full h-auto aspect-[1.91/1] object-cover block"
                 loading="eager"
               />
-              <div className="absolute top-2 right-2 bg-slate-900/85 backdrop-blur-md px-2.5 py-1 rounded-full text-[10px] font-mono font-medium text-emerald-400 border border-slate-700/60 flex items-center gap-1.5 shadow">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                <span>Client Rendered ({tzLabel})</span>
-              </div>
             </div>
 
-            {/* Client-Side Export Actions Bar */}
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
                 <button
+                  type="button"
                   onClick={handleDownloadPng}
                   disabled={isDownloading}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition-colors flex items-center gap-1.5 disabled:opacity-50"
-                  title="Export full resolution 1200x630 PNG"
+                  className="min-h-[38px] px-3 rounded-lg bg-[var(--surface-elevated)] hover:border-[var(--border-strong)] text-[var(--fg)] text-xs font-medium border border-[var(--border)] transition-colors inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  <ImageIcon className="w-3.5 h-3.5 text-sky-400" />
-                  <span>{isDownloading ? 'Rendering...' : 'Download PNG'}</span>
+                  <ImageIcon className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>{isDownloading ? 'Exporting...' : 'Save PNG'}</span>
                 </button>
-
                 <button
+                  type="button"
                   onClick={handleDownloadSvg}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition-colors flex items-center gap-1.5"
-                  title="Export raw SVG vector"
+                  className="min-h-[38px] px-3 rounded-lg bg-[var(--bg)] hover:bg-[var(--surface-elevated)] text-[var(--fg-muted)] hover:text-[var(--fg)] text-xs font-medium border border-[var(--border)] transition-colors cursor-pointer"
                 >
-                  <span>Download SVG</span>
+                  Save SVG
                 </button>
               </div>
 
               <button
+                type="button"
                 onClick={handleCopyImage}
-                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition-colors flex items-center gap-1.5"
-                title="Copy PNG image directly to clipboard"
+                className="min-h-[38px] px-3 rounded-lg bg-[var(--bg)] hover:bg-[var(--surface-elevated)] text-[var(--fg-muted)] hover:text-[var(--fg)] text-xs font-medium border border-[var(--border)] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
               >
                 {imageCopied ? (
                   <>
                     <CheckIcon className="w-3.5 h-3.5 text-emerald-400" />
-                    <span className="text-emerald-400">Image Copied!</span>
+                    <span className="text-emerald-400">Copied image</span>
                   </>
                 ) : (
                   <>
-                    <CopyIcon className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Copy Image</span>
+                    <CopyIcon className="w-3.5 h-3.5" />
+                    <span>Copy image</span>
                   </>
                 )}
               </button>
             </div>
           </div>
 
-          {/* Single Primary Share Link */}
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Shareable Deep-Link
-              </label>
-              <span className="text-[10px] font-mono text-emerald-400 bg-emerald-950/60 border border-emerald-800/40 px-2 py-0.5 rounded-full">
-                Active Nonce: #{shareNonce}
-              </span>
-            </div>
+          {/* Deep Link Input + Primary Copy CTA */}
+          <div className="space-y-1.5">
+            <label htmlFor="share-deep-link" className="block text-xs font-medium text-[var(--fg-muted)]">
+              Deep link
+            </label>
             <div className="flex items-center gap-2">
               <input
+                id="share-deep-link"
                 type="text"
                 readOnly
                 value={shareableUrl}
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-500 select-all transition-colors"
                 onClick={(e) => (e.target as HTMLInputElement).select()}
+                className="flex-1 min-w-0 min-h-[42px] px-3 rounded-xl bg-[var(--bg)] border border-[var(--border)] text-xs font-mono text-[var(--fg)] focus:outline-none focus:border-[var(--accent)] select-all"
               />
               <button
+                type="button"
                 onClick={handleCopyLink}
-                className={`px-4 py-2.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-all shrink-0 ${
+                className={`min-h-[42px] px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   copied
-                    ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/20'
-                    : 'bg-sky-600 hover:bg-sky-500 text-white shadow-lg shadow-sky-600/20'
+                    ? 'bg-emerald-500 text-black'
+                    : 'bg-[var(--accent)] text-[#000000] hover:opacity-90'
                 }`}
               >
                 {copied ? (
                   <>
                     <CheckIcon className="w-4 h-4" />
-                    <span>Copied!</span>
+                    <span>Copied</span>
                   </>
                 ) : (
                   <>
                     <CopyIcon className="w-4 h-4" />
-                    <span>Copy Link</span>
+                    <span>Copy link</span>
                   </>
                 )}
               </button>
             </div>
-            <div className="flex items-center justify-between mt-2 text-[11px] text-slate-400">
-              <span>Timezone: <strong className="text-slate-300 font-mono">{tzLabel}</strong> ({tzDisplayName})</span>
-              <span>Mode: <strong className="text-slate-300 font-mono">100% Client Generated</strong></span>
-            </div>
+            <p className="text-[11px] text-[var(--fg-subtle)]">
+              Timezone locked to {tzDisplayName}
+            </p>
           </div>
 
-          {/* 1-Click Social Media Platforms */}
-          <div>
-            <span className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2.5">
-              Share to Platform
-            </span>
+          {/* Social Share Actions */}
+          <div className="space-y-2">
+            <span className="block text-xs font-medium text-[var(--fg-muted)]">Share via</span>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              <a
-                href={socialLinks.facebook}
-                target="_blank"
-                rel="noreferrer"
-                className="flex items-center justify-center gap-2 px-3 py-2.5 bg-slate-950 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 rounded-xl text-xs font-medium text-slate-200 transition-all hover:text-blue-400"
-              >
-                <FacebookIcon className="w-4 h-4 text-blue-500" />
-                <span>Facebook</span>
-              </a>
-
               <a
                 href={socialLinks.x}
                 target="_blank"
                 rel="noreferrer"
-                className="flex items-center justify-center gap-2 px-3 py-2.5 bg-slate-950 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 rounded-xl text-xs font-medium text-slate-200 transition-all hover:text-white"
+                className="min-h-[42px] flex items-center justify-center gap-2 px-3 rounded-xl bg-[var(--bg)] hover:bg-[var(--surface-elevated)] border border-[var(--border)] text-xs font-medium text-[var(--fg)] transition-colors"
               >
-                <TwitterXIcon className="w-3.5 h-3.5 text-slate-100" />
+                <TwitterXIcon className="w-3.5 h-3.5" />
                 <span>X / Twitter</span>
               </a>
-
               <a
                 href={socialLinks.whatsapp}
                 target="_blank"
                 rel="noreferrer"
-                className="flex items-center justify-center gap-2 px-3 py-2.5 bg-slate-950 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 rounded-xl text-xs font-medium text-slate-200 transition-all hover:text-emerald-400"
+                className="min-h-[42px] flex items-center justify-center gap-2 px-3 rounded-xl bg-[var(--bg)] hover:bg-[var(--surface-elevated)] border border-[var(--border)] text-xs font-medium text-[var(--fg)] transition-colors"
               >
-                <WhatsAppIcon className="w-4 h-4 text-emerald-400" />
+                <WhatsAppIcon className="w-4 h-4 text-emerald-500" />
                 <span>WhatsApp</span>
               </a>
-
               <a
                 href={socialLinks.telegram}
                 target="_blank"
                 rel="noreferrer"
-                className="flex items-center justify-center gap-2 px-3 py-2.5 bg-slate-950 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 rounded-xl text-xs font-medium text-slate-200 transition-all hover:text-sky-400"
+                className="min-h-[42px] flex items-center justify-center gap-2 px-3 rounded-xl bg-[var(--bg)] hover:bg-[var(--surface-elevated)] border border-[var(--border)] text-xs font-medium text-[var(--fg)] transition-colors"
               >
                 <TelegramIcon className="w-4 h-4 text-sky-400" />
                 <span>Telegram</span>
               </a>
-
+              <a
+                href={socialLinks.facebook}
+                target="_blank"
+                rel="noreferrer"
+                className="min-h-[42px] flex items-center justify-center gap-2 px-3 rounded-xl bg-[var(--bg)] hover:bg-[var(--surface-elevated)] border border-[var(--border)] text-xs font-medium text-[var(--fg)] transition-colors"
+              >
+                <FacebookIcon className="w-4 h-4 text-blue-500" />
+                <span>Facebook</span>
+              </a>
               <a
                 href={socialLinks.reddit}
                 target="_blank"
                 rel="noreferrer"
-                className="flex items-center justify-center gap-2 px-3 py-2.5 bg-slate-950 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 rounded-xl text-xs font-medium text-slate-200 transition-all hover:text-orange-400"
+                className="min-h-[42px] flex items-center justify-center gap-2 px-3 rounded-xl bg-[var(--bg)] hover:bg-[var(--surface-elevated)] border border-[var(--border)] text-xs font-medium text-[var(--fg)] transition-colors"
               >
                 <RedditIcon className="w-4 h-4 text-orange-500" />
                 <span>Reddit</span>
               </a>
-
               <a
                 href={socialLinks.linkedin}
                 target="_blank"
                 rel="noreferrer"
-                className="flex items-center justify-center gap-2 px-3 py-2.5 bg-slate-950 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 rounded-xl text-xs font-medium text-slate-200 transition-all hover:text-sky-300"
+                className="min-h-[42px] flex items-center justify-center gap-2 px-3 rounded-xl bg-[var(--bg)] hover:bg-[var(--surface-elevated)] border border-[var(--border)] text-xs font-medium text-[var(--fg)] transition-colors"
               >
-                <LinkedInIcon className="w-4 h-4 text-sky-400" />
+                <LinkedInIcon className="w-4 h-4 text-sky-500" />
                 <span>LinkedIn</span>
               </a>
             </div>
 
             {typeof navigator !== 'undefined' && 'share' in navigator && (
               <button
+                type="button"
                 onClick={handleNativeShare}
-                className="w-full mt-2.5 py-2 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors flex items-center justify-center gap-2"
+                className="w-full min-h-[42px] rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-strong)] text-xs font-semibold text-[var(--fg)] hover:border-[var(--accent)] transition-colors cursor-pointer"
               >
-                <span>More sharing options...</span>
+                Open device share sheet
               </button>
             )}
           </div>
 
-          {/* Platform Cache Invalidation Tools (Collapsible) */}
-          <div className="pt-2 border-t border-slate-800/80">
+          {/* Collapsible Preview Debugger Links */}
+          <div className="pt-2 border-t border-[var(--border)]">
             <button
-              onClick={() => setShowDebuggers(!showDebuggers)}
-              className="flex items-center justify-between w-full text-xs font-medium text-slate-400 hover:text-slate-200 transition-colors py-1"
+              type="button"
+              onClick={() => setShowDebuggers((prev) => !prev)}
+              className="w-full flex items-center justify-between text-xs text-[var(--fg-subtle)] hover:text-[var(--fg)] transition-colors py-1 cursor-pointer"
             >
-              <span>Platform Cache Debuggers &amp; Validators</span>
-              <span className="text-[10px] text-sky-400 underline">
-                {showDebuggers ? 'Hide Tools' : 'Show Scraper Tools'}
-              </span>
+              <span>Link preview cache validators</span>
+              <span className="text-[var(--accent)]">{showDebuggers ? 'Hide' : 'Show'}</span>
             </button>
 
             {showDebuggers && (
-              <div className="mt-2.5 p-3 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2 text-xs">
-                <p className="text-[11px] text-slate-400">
-                  If a platform ever shows an old cached preview, click to force-scrape the new URL:
-                </p>
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  <a
-                    href={debuggerLinks.facebook}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-colors"
-                  >
-                    <span>FB Debugger</span>
-                    <ExternalLinkIcon className="w-3 h-3 text-slate-400" />
-                  </a>
-                  <a
-                    href={debuggerLinks.linkedin}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-colors"
-                  >
-                    <span>LinkedIn Inspector</span>
-                    <ExternalLinkIcon className="w-3 h-3 text-slate-400" />
-                  </a>
-                  <a
-                    href={debuggerLinks.twitter}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-colors"
-                  >
-                    <span>X Card Validator</span>
-                    <ExternalLinkIcon className="w-3 h-3 text-slate-400" />
-                  </a>
-                  <a
-                    href={debuggerLinks.telegram}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-colors"
-                  >
-                    <span>Telegram Bot</span>
-                    <ExternalLinkIcon className="w-3 h-3 text-slate-400" />
-                  </a>
-                </div>
+              <div className="mt-2.5 grid grid-cols-2 gap-2 text-xs">
+                <a
+                  href={debuggerLinks.facebook}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="min-h-[38px] flex items-center justify-between px-3 rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[var(--fg-muted)] hover:text-[var(--fg)] transition-colors"
+                >
+                  <span>Facebook</span>
+                  <ExternalLinkIcon className="w-3.5 h-3.5" />
+                </a>
+                <a
+                  href={debuggerLinks.linkedin}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="min-h-[38px] flex items-center justify-between px-3 rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[var(--fg-muted)] hover:text-[var(--fg)] transition-colors"
+                >
+                  <span>LinkedIn</span>
+                  <ExternalLinkIcon className="w-3.5 h-3.5" />
+                </a>
+                <a
+                  href={debuggerLinks.twitter}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="min-h-[38px] flex items-center justify-between px-3 rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[var(--fg-muted)] hover:text-[var(--fg)] transition-colors"
+                >
+                  <span>X Validator</span>
+                  <ExternalLinkIcon className="w-3.5 h-3.5" />
+                </a>
+                <a
+                  href={debuggerLinks.telegram}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="min-h-[38px] flex items-center justify-between px-3 rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[var(--fg-muted)] hover:text-[var(--fg)] transition-colors"
+                >
+                  <span>Telegram Bot</span>
+                  <ExternalLinkIcon className="w-3.5 h-3.5" />
+                </a>
               </div>
             )}
           </div>
-        </div>
-
-        {/* Modal Footer */}
-        <div className="px-5 py-3 border-t border-slate-800 bg-slate-900/80 flex justify-between items-center text-xs text-slate-400">
-          <span className="text-[11px]">Instant client-side preview • Zero server dependency</span>
-          <button
-            onClick={onClose}
-            className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium rounded-lg transition-colors"
-          >
-            Close
-          </button>
         </div>
       </div>
     </div>

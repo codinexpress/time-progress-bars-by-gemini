@@ -1,227 +1,352 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import CurrentTimeDisplay from './CurrentTimeDisplay';
 import VisualizationCard from './VisualizationCard';
-import ShareModal from './ShareModal';
-import { AppSettings, SectionId, ProgressItemConfig, TimeUnitId } from '../types';
+import {
+  AppSettings,
+  ProgressItemConfig,
+  ScaleFilter,
+  SectionId,
+  TimeUnitId,
+  VisualizationMode,
+} from '../types';
 import { DEFAULT_PROGRESS_CONFIGS } from '../config/progressConfig';
+import { SECTION_META, SECTION_ORDER, MODE_META } from '../utils/timeMath';
 import { useTime } from '../hooks/useTime';
-import { getUrlParam, setUrlParam } from '../utils/urlUtils';
-import { EyeIcon, EyeSlashIcon, SlidersIcon, ChevronDownIcon, ChevronUpIcon, ResetIcon, XMarkIcon } from './Icons';
+import {
+  BarsIcon,
+  OrbitIcon,
+  PixelIcon,
+  SpiralIcon,
+  HourglassIcon,
+  RadialSliceIcon,
+  SunIcon,
+  MoonIcon,
+  EyeIcon,
+  EyeSlashIcon,
+  SlidersIcon,
+  ShareIcon,
+  ResetIcon,
+  XMarkIcon,
+  ExpandIcon,
+} from './Icons';
 
 interface DashboardProps {
   settings: AppSettings;
   isFocusMode: boolean;
+  selectedItemId: TimeUnitId | null;
+  scaleFilter: ScaleFilter;
+  onSelectItem: (unitId: TimeUnitId | null) => void;
+  onScaleFilterChange: (scale: ScaleFilter) => void;
+  onModeChange: (mode: VisualizationMode) => void;
+  onThemeToggle: () => void;
+  onEnterFocus: () => void;
+  onShare: (config: ProgressItemConfig) => void;
   onToggleUnitVisibility?: (unitId: TimeUnitId) => void;
   onToggleSectionVisibility?: (sectionId: SectionId) => void;
   onShowAllCards?: () => void;
   onHideAllCards?: () => void;
   onShowCategoryCards?: (sectionId: SectionId) => void;
+  onToast?: (message: string) => void;
 }
 
-const Dashboard: React.FC<DashboardProps> = ({ 
-  settings, 
+const MODE_OPTIONS: { id: VisualizationMode; Icon: React.FC<any> }[] = [
+  { id: 'bars', Icon: BarsIcon },
+  { id: 'orbits', Icon: OrbitIcon },
+  { id: 'pixels', Icon: PixelIcon },
+  { id: 'spiral', Icon: SpiralIcon },
+  { id: 'hourglass', Icon: HourglassIcon },
+  { id: 'radialSlice', Icon: RadialSliceIcon },
+];
+
+const SCALE_TABS: { id: ScaleFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'micro', label: 'Micro' },
+  { id: 'cyclical', label: 'Cyclical' },
+  { id: 'macro', label: 'Macro' },
+  { id: 'mega', label: 'Mega' },
+];
+
+const GRID_LAYOUT_CLASSES: Record<VisualizationMode, string> = {
+  bars: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3',
+  orbits: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4',
+  pixels: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4',
+  spiral: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4',
+  hourglass: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4',
+  radialSlice: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4',
+};
+
+const Dashboard: React.FC<DashboardProps> = ({
+  settings,
   isFocusMode,
+  selectedItemId,
+  scaleFilter,
+  onSelectItem,
+  onScaleFilterChange,
+  onModeChange,
+  onThemeToggle,
+  onEnterFocus,
+  onShare,
   onToggleUnitVisibility,
   onToggleSectionVisibility,
   onShowAllCards,
   onHideAllCards,
   onShowCategoryCards,
+  onToast,
 }) => {
   const currentTime = useTime(settings.updateIntervalMs, settings.timezone);
-  
-  // Initialize maximized state from URL parameter 'item'
-  const [maximizedConfigId, setMaximizedConfigId] = useState<string | null>(() => {
-    return getUrlParam('item');
-  });
-
-  const [shareConfig, setShareConfig] = useState<ProgressItemConfig | null>(null);
-  const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(false);
-  
-  // State for card hide confirmation modal
+  const [isVisibilityDrawerOpen, setIsVisibilityDrawerOpen] = useState(false);
   const [cardToHideConfirm, setCardToHideConfirm] = useState<ProgressItemConfig | null>(null);
-
-  // Sync maximized state to URL
-  useEffect(() => {
-    setUrlParam('item', maximizedConfigId);
-  }, [maximizedConfigId]);
-
-  // Close modals on Esc
-  useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setMaximizedConfigId(null);
-        setShareConfig(null);
-        setCardToHideConfirm(null);
-      }
-    };
-    window.addEventListener('keydown', handleEsc);
-    return () => window.removeEventListener('keydown', handleEsc);
-  }, []);
-
-  const maximizedConfig = DEFAULT_PROGRESS_CONFIGS.find(c => c.id === maximizedConfigId);
-
-  const gridLayoutClasses = {
-    bars: 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3',
-    orbits: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4',
-    pixels: 'grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4',
-    spiral: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4',
-    hourglass: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4',
-    radialSlice: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4',
-  };
-
-  const groupedConfigs = useMemo(() => {
-    const groups: Record<SectionId, typeof DEFAULT_PROGRESS_CONFIGS[number][]> = {
-      micro: [],
-      cyclical: [],
-      macro: [],
-      mega: []
-    };
-    DEFAULT_PROGRESS_CONFIGS.forEach(config => {
-      if (groups[config.section]) {
-        groups[config.section].push(config);
-      }
-    });
-    return groups;
-  }, []);
-
-  const sectionTitles: Record<SectionId, string> = {
-    micro: 'Micro Time',
-    cyclical: 'Cyclical Time',
-    macro: 'Macro Time',
-    mega: 'Mega Time'
-  };
-
-  const categoryThemes: Record<SectionId, { border: string; bgGradient: string; badge: string; accentColor: string }> = {
-    micro: {
-      border: 'border-teal-400/50 dark:border-teal-500/40',
-      bgGradient: 'from-teal-500/10 via-cyan-500/5 to-transparent',
-      badge: 'bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-300 border-teal-300 dark:border-teal-700',
-      accentColor: '#14b8a6',
-    },
-    cyclical: {
-      border: 'border-sky-400/50 dark:border-sky-500/40',
-      bgGradient: 'from-sky-500/10 via-amber-500/5 to-transparent',
-      badge: 'bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-300 border-sky-300 dark:border-sky-700',
-      accentColor: '#0ea5e9',
-    },
-    macro: {
-      border: 'border-purple-400/50 dark:border-purple-500/40',
-      bgGradient: 'from-purple-500/10 via-pink-500/5 to-transparent',
-      badge: 'bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300 border-purple-300 dark:border-purple-700',
-      accentColor: '#8b5cf6',
-    },
-    mega: {
-      border: 'border-pink-400/50 dark:border-pink-500/40',
-      bgGradient: 'from-pink-500/10 via-indigo-500/5 to-transparent',
-      badge: 'bg-pink-100 text-pink-800 dark:bg-pink-900/50 dark:text-pink-300 border-pink-300 dark:border-pink-700',
-      accentColor: '#db2777',
-    },
-  };
 
   const hiddenUnits = useMemo(() => settings.hiddenUnits || [], [settings.hiddenUnits]);
   const hiddenSections = useMemo(() => settings.hiddenSections || [], [settings.hiddenSections]);
 
+  const groupedConfigs = useMemo(() => {
+    const groups: Record<SectionId, ProgressItemConfig[]> = {
+      micro: [],
+      cyclical: [],
+      macro: [],
+      mega: [],
+    };
+    DEFAULT_PROGRESS_CONFIGS.forEach((config) => {
+      groups[config.section].push(config);
+    });
+    return groups;
+  }, []);
+
   const totalConfigsCount = DEFAULT_PROGRESS_CONFIGS.length;
 
-  // A card is visible if its section is NOT hidden AND its unit ID is NOT hidden
-  const totalVisibleCount = useMemo(() => {
+  const visibleConfigsFlat = useMemo(() => {
+    return DEFAULT_PROGRESS_CONFIGS.filter((c) => {
+      if (hiddenSections.includes(c.section) || hiddenUnits.includes(c.id)) return false;
+      if (scaleFilter !== 'all' && c.section !== scaleFilter) return false;
+      return true;
+    });
+  }, [hiddenSections, hiddenUnits, scaleFilter]);
+
+  const totalVisibleGlobalCount = useMemo(() => {
     return DEFAULT_PROGRESS_CONFIGS.filter(
-      c => !hiddenSections.includes(c.section) && !hiddenUnits.includes(c.id)
+      (c) => !hiddenSections.includes(c.section) && !hiddenUnits.includes(c.id),
     ).length;
   }, [hiddenSections, hiddenUnits]);
 
-  const totalHiddenCount = totalConfigsCount - totalVisibleCount;
+  const totalHiddenCount = totalConfigsCount - totalVisibleGlobalCount;
 
-  // Trigger confirmation modal when hide button is clicked on the card itself
+  const selectedConfig = useMemo(() => {
+    if (!selectedItemId) return null;
+    return DEFAULT_PROGRESS_CONFIGS.find((c) => c.id === selectedItemId) || null;
+  }, [selectedItemId]);
+
+  // Cycle previous / next metric in detail modal
+  const cycleMetric = useCallback(
+    (direction: -1 | 1) => {
+      if (!selectedConfig) return;
+      const pool = visibleConfigsFlat.length > 0 ? visibleConfigsFlat : [...DEFAULT_PROGRESS_CONFIGS];
+      const idx = pool.findIndex((c) => c.id === selectedConfig.id);
+      if (idx === -1) {
+        onSelectItem(pool[0].id);
+        return;
+      }
+      const nextIdx = (idx + direction + pool.length) % pool.length;
+      onSelectItem(pool[nextIdx].id);
+    },
+    [selectedConfig, visibleConfigsFlat, onSelectItem],
+  );
+
+  // Close modals on Escape & allow ArrowLeft / ArrowRight cycling in detail view
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (e.key === 'Escape') {
+        if (cardToHideConfirm) {
+          setCardToHideConfirm(null);
+        } else if (selectedItemId) {
+          onSelectItem(null);
+        }
+      } else if (!isInput && selectedConfig && !cardToHideConfirm) {
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          cycleMetric(1);
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          cycleMetric(-1);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedItemId, selectedConfig, cardToHideConfirm, onSelectItem, cycleMetric]);
+
   const handleCardHideClick = (unitId: TimeUnitId) => {
-    const config = DEFAULT_PROGRESS_CONFIGS.find(c => c.id === unitId);
-    if (config) {
-      setCardToHideConfirm(config);
-    }
+    const config = DEFAULT_PROGRESS_CONFIGS.find((c) => c.id === unitId);
+    if (config) setCardToHideConfirm(config);
   };
 
   const handleConfirmHideCard = () => {
     if (cardToHideConfirm && onToggleUnitVisibility) {
-      onToggleUnitVisibility(cardToHideConfirm.id);
+      const label = cardToHideConfirm.label;
+      const id = cardToHideConfirm.id;
+      onToggleUnitVisibility(id);
+      if (selectedItemId === id) {
+        onSelectItem(null);
+      }
+      onToast?.(`Hidden ${label} — restore in Customize`);
     }
     setCardToHideConfirm(null);
   };
 
-  return (
-    <>
-      <CurrentTimeDisplay currentTime={currentTime} timezone={settings.timezone} />
+  const sectionsToRender = scaleFilter === 'all' ? SECTION_ORDER : [scaleFilter];
 
-      {/* Visibility Control Toolbar */}
+  const hasVisibleInCurrentScale = sectionsToRender.some((sec) => {
+    if (hiddenSections.includes(sec)) return false;
+    return groupedConfigs[sec].some((c) => !hiddenUnits.includes(c.id));
+  });
+
+  return (
+    <div className="space-y-6 sm:space-y-8">
+      <CurrentTimeDisplay
+        currentTime={currentTime}
+        timezone={settings.timezone}
+        visibleCount={totalVisibleGlobalCount}
+        totalCount={totalConfigsCount}
+      />
+
+      {/* Compact Workspace Toolbar */}
       {!isFocusMode && (
-        <div className="mb-8">
-          <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-slate-100/90 dark:bg-slate-800/80 backdrop-blur-md rounded-2xl border border-slate-200/80 dark:border-slate-700/80 shadow-sm transition-all">
-            <div className="flex items-center gap-2">
-              <span className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600 shadow-sm">
-                <EyeIcon className="w-3.5 h-3.5 text-sky-500" />
-                <span>
-                  {totalVisibleCount} of {totalConfigsCount} Metrics Visible
-                </span>
-              </span>
-              {totalHiddenCount > 0 && (
-                <span className="text-xs px-2.5 py-0.5 rounded-full font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50">
-                  {totalHiddenCount} hidden
-                </span>
-              )}
+        <div className="space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-3 border-b border-[var(--border)]">
+            {/* Scale Filter Tabs */}
+            <div
+              role="tablist"
+              aria-label="Filter time scales"
+              className="flex items-center gap-1 overflow-x-auto pb-1 lg:pb-0 -mx-1 px-1"
+            >
+              {SCALE_TABS.map((tab) => {
+                const isActive = scaleFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => onScaleFilterChange(tab.id)}
+                    className={`min-h-[40px] px-3.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[var(--surface-elevated)] text-[var(--fg)] border border-[var(--border-strong)]'
+                        : 'text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface)] border border-transparent'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
             </div>
 
-            <div className="flex items-center gap-2">
-              {totalHiddenCount > 0 && onShowAllCards && (
+            {/* Mode Switcher + Quick Actions */}
+            <div className="flex items-center justify-between lg:justify-end gap-2 overflow-x-auto pb-1 lg:pb-0 -mx-1 px-1">
+              <div
+                className="inline-flex items-center p-1 rounded-xl bg-[var(--surface)] border border-[var(--border)] shrink-0"
+                role="group"
+                aria-label="Visualization mode"
+              >
+                {MODE_OPTIONS.map(({ id, Icon }) => {
+                  const isActive = settings.visualizationMode === id;
+                  const meta = MODE_META[id];
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => onModeChange(id)}
+                      title={`${meta.label} view`}
+                      aria-label={`${meta.label} view`}
+                      aria-pressed={isActive}
+                      className={`min-h-[34px] px-2.5 sm:px-3 rounded-lg flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-[var(--surface-elevated)] text-[var(--fg)] border border-[var(--border-strong)]'
+                          : 'text-[var(--fg-subtle)] hover:text-[var(--fg)] border border-transparent'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span className="hidden sm:inline">{meta.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
-                  onClick={onShowAllCards}
-                  className="px-3 py-1.5 rounded-xl text-xs font-semibold text-sky-600 dark:text-sky-400 bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/60 border border-sky-200 dark:border-sky-800/60 transition-all flex items-center gap-1.5 shadow-xs"
-                  title="Unhide all cards and categories"
+                  onClick={() => setIsVisibilityDrawerOpen((prev) => !prev)}
+                  title="Show or hide cards"
+                  aria-label="Show or hide cards"
+                  aria-expanded={isVisibilityDrawerOpen}
+                  className={`min-w-[40px] min-h-[40px] px-2.5 rounded-lg border flex items-center justify-center gap-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    isVisibilityDrawerOpen
+                      ? 'bg-[var(--surface-elevated)] text-[var(--accent)] border-[var(--border-strong)]'
+                      : 'bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] border-[var(--border)]'
+                  }`}
                 >
-                  <ResetIcon className="w-3.5 h-3.5" />
-                  <span>Unhide All</span>
+                  <SlidersIcon className="w-4 h-4" />
+                  {totalHiddenCount > 0 && (
+                    <span className="font-mono tabular-nums text-[11px]">{totalHiddenCount}</span>
+                  )}
                 </button>
-              )}
 
-              <button
-                type="button"
-                onClick={() => setIsFilterPanelOpen(prev => !prev)}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 border shadow-xs ${
-                  isFilterPanelOpen
-                    ? 'bg-sky-500 text-white border-sky-500 shadow-sky-500/20'
-                    : 'bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-600'
-                }`}
-                aria-expanded={isFilterPanelOpen}
-              >
-                <SlidersIcon className="w-3.5 h-3.5" />
-                <span>Customize Visibility</span>
-                {isFilterPanelOpen ? (
-                  <ChevronUpIcon className="w-3.5 h-3.5 ml-0.5" />
-                ) : (
-                  <ChevronDownIcon className="w-3.5 h-3.5 ml-0.5" />
-                )}
-              </button>
+                <button
+                  type="button"
+                  onClick={onThemeToggle}
+                  title={`Switch to ${settings.theme === 'dark' ? 'light' : 'AMOLED dark'} theme`}
+                  aria-label={`Switch to ${settings.theme === 'dark' ? 'light' : 'dark'} theme`}
+                  className="w-10 h-10 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  {settings.theme === 'dark' ? (
+                    <SunIcon className="w-4 h-4" />
+                  ) : (
+                    <MoonIcon className="w-4 h-4" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onEnterFocus}
+                  title="Enter distraction-free focus mode"
+                  aria-label="Enter focus mode"
+                  className="w-10 h-10 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <ExpandIcon className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* Quick Filter & Visibility Accordion Drawer */}
-          {isFilterPanelOpen && (
-            <div className="mt-3 p-4 sm:p-6 bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur-xl rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xl space-y-5 animate-fadeIn">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+          {/* Inline Visibility Drawer */}
+          {isVisibilityDrawerOpen && (
+            <div className="p-4 sm:p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-5 animate-fadeIn">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">
-                    Card &amp; Category Visibility
+                  <h3 className="font-display text-sm font-semibold text-[var(--fg)]">
+                    Dashboard Visibility
                   </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Click any metric to show/hide it, or toggle entire categories on and off.
+                  <p className="text-xs text-[var(--fg-muted)] mt-0.5 tabular-nums">
+                    Showing {totalVisibleGlobalCount} of {totalConfigsCount} live metrics
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {onShowAllCards && (
                     <button
                       type="button"
-                      onClick={onShowAllCards}
-                      className="text-xs px-3 py-1 rounded-lg font-semibold bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors"
+                      onClick={() => {
+                        onShowAllCards();
+                        onToast?.('All metrics restored');
+                      }}
+                      className="min-h-[36px] px-3 rounded-lg text-xs font-medium bg-[var(--surface-elevated)] text-[var(--fg)] border border-[var(--border-strong)] hover:border-[var(--accent)] transition-colors cursor-pointer"
                     >
                       Show All
                     </button>
@@ -230,7 +355,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                     <button
                       type="button"
                       onClick={onHideAllCards}
-                      className="text-xs px-3 py-1 rounded-lg font-semibold bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors"
+                      className="min-h-[36px] px-3 rounded-lg text-xs font-medium text-[var(--fg-muted)] hover:text-[var(--fg)] border border-[var(--border)] transition-colors cursor-pointer"
                     >
                       Hide All
                     </button>
@@ -239,114 +364,65 @@ const Dashboard: React.FC<DashboardProps> = ({
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {(Object.keys(groupedConfigs) as SectionId[]).map((section) => {
-                  const isCatHidden = hiddenSections.includes(section);
-                  const configs = groupedConfigs[section];
-                  const visibleInCatCount = configs.filter(c => !hiddenUnits.includes(c.id)).length;
-                  const theme = categoryThemes[section];
+                {SECTION_ORDER.map((sectionId) => {
+                  const meta = SECTION_META[sectionId];
+                  const isSectionHidden = hiddenSections.includes(sectionId);
+                  const configs = groupedConfigs[sectionId];
+                  const visibleCount = configs.filter((c) => !hiddenUnits.includes(c.id)).length;
 
                   return (
-                    <div 
-                      key={section}
-                      className={`p-4 rounded-xl border bg-gradient-to-br transition-all ${theme.border} ${theme.bgGradient} ${
-                        isCatHidden 
-                          ? 'opacity-60 bg-slate-100/40 dark:bg-slate-800/20' 
-                          : 'bg-white/70 dark:bg-slate-800/60 shadow-xs'
+                    <div
+                      key={sectionId}
+                      className={`p-3.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] space-y-3 ${
+                        isSectionHidden ? 'opacity-55' : ''
                       }`}
                     >
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="flex items-center gap-2">
-                          <span 
-                            className="w-2.5 h-2.5 rounded-full shrink-0" 
-                            style={{ backgroundColor: theme.accentColor }} 
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: meta.accent }}
                           />
-                          <span className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
-                            {sectionTitles[section]}
+                          <span className="font-display text-xs font-semibold text-[var(--fg)] truncate">
+                            {meta.label}
                           </span>
-                          <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-semibold border ${theme.badge}`}>
-                            {isCatHidden ? 'Category Hidden' : `${visibleInCatCount}/${configs.length} active`}
+                          <span className="text-[11px] font-mono tabular-nums text-[var(--fg-subtle)]">
+                            {isSectionHidden ? 'hidden' : `${visibleCount}/${configs.length}`}
                           </span>
                         </div>
-
                         {onToggleSectionVisibility && (
                           <button
                             type="button"
-                            onClick={() => onToggleSectionVisibility(section)}
-                            className={`text-xs px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 font-semibold ${
-                              isCatHidden
-                                ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-xs'
-                                : 'bg-slate-200/80 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200'
-                            }`}
-                            title={isCatHidden ? `Unhide ${sectionTitles[section]}` : `Hide entire ${sectionTitles[section]} category`}
+                            onClick={() => onToggleSectionVisibility(sectionId)}
+                            className="min-h-[32px] px-2.5 rounded-md text-xs font-medium text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-elevated)] transition-colors cursor-pointer whitespace-nowrap"
                           >
-                            {isCatHidden ? (
-                              <>
-                                <EyeIcon className="w-3 h-3" />
-                                <span>Unhide Category</span>
-                              </>
-                            ) : (
-                              <>
-                                <EyeSlashIcon className="w-3 h-3" />
-                                <span>Hide Category</span>
-                              </>
-                            )}
+                            {isSectionHidden ? 'Show group' : 'Hide group'}
                           </button>
                         )}
                       </div>
 
-                      {/* Individual unit pills with metric colors */}
-                      <div className="flex flex-wrap gap-2">
+                      <div className="flex flex-wrap gap-1.5">
                         {configs.map((config) => {
                           const isUnitHidden = hiddenUnits.includes(config.id);
-                          const isEffectivelyHidden = isCatHidden || isUnitHidden;
-                          const effectiveColor = settings.customColors[config.id] || config.baseColor;
-
+                          const isOff = isSectionHidden || isUnitHidden;
+                          const accent = settings.customColors[config.id] || config.baseColor;
                           return (
                             <button
                               key={config.id}
                               type="button"
-                              onClick={() => onToggleUnitVisibility && onToggleUnitVisibility(config.id)}
-                              disabled={isCatHidden}
-                              style={
-                                !isEffectivelyHidden
-                                  ? {
-                                      backgroundColor: `${effectiveColor}15`,
-                                      borderColor: `${effectiveColor}55`,
-                                    }
-                                  : undefined
-                              }
-                              className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-all ${
-                                isEffectivelyHidden
-                                  ? 'bg-slate-100/70 dark:bg-slate-800/50 text-slate-400 dark:text-slate-500 border-slate-200/80 dark:border-slate-700/80 line-through'
-                                  : 'text-slate-800 dark:text-slate-100 shadow-xs hover:scale-105 active:scale-95'
-                              } ${isCatHidden ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
-                              title={
-                                isCatHidden
-                                  ? `${config.label} is hidden because ${sectionTitles[section]} category is hidden`
-                                  : isUnitHidden
-                                  ? `Click to unhide ${config.label}`
-                                  : `Click to hide ${config.label}`
-                              }
+                              disabled={isSectionHidden}
+                              onClick={() => onToggleUnitVisibility?.(config.id)}
+                              className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                                isOff
+                                  ? 'bg-[var(--surface)] border-[var(--border)] text-[var(--fg-subtle)] line-through'
+                                  : 'bg-[var(--surface-elevated)] border-[var(--border-strong)] text-[var(--fg)] hover:border-[var(--accent)]'
+                              }`}
                             >
-                              <span 
-                                className="w-4 h-4 rounded-md flex items-center justify-center shrink-0 p-0.5"
-                                style={
-                                  !isEffectivelyHidden
-                                    ? { backgroundColor: `${effectiveColor}25`, color: effectiveColor }
-                                    : { color: '#94a3b8' }
-                                }
-                              >
-                                {config.icon({ className: 'w-3.5 h-3.5', color: !isEffectivelyHidden ? effectiveColor : '#94a3b8' })}
-                              </span>
-                              <span className="font-semibold">{config.label}</span>
-                              {isUnitHidden && !isCatHidden ? (
-                                <EyeSlashIcon className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                              ) : !isEffectivelyHidden ? (
-                                <span 
-                                  className="w-1.5 h-1.5 rounded-full shrink-0" 
-                                  style={{ backgroundColor: effectiveColor }} 
-                                />
-                              ) : null}
+                              <span
+                                className="w-1.5 h-1.5 rounded-full shrink-0"
+                                style={{ backgroundColor: isOff ? 'var(--fg-subtle)' : accent }}
+                              />
+                              <span>{config.label}</span>
                             </button>
                           );
                         })}
@@ -360,207 +436,304 @@ const Dashboard: React.FC<DashboardProps> = ({
         </div>
       )}
 
-      {/* Main Grid Content or All-Hidden Empty State */}
-      {totalVisibleCount === 0 ? (
-        <div className="py-16 px-4 text-center bg-slate-100/80 dark:bg-slate-800/50 rounded-3xl border border-dashed border-slate-300 dark:border-slate-700 my-8 space-y-4">
-          <div className="w-12 h-12 mx-auto rounded-full bg-slate-200 dark:bg-slate-700 flex items-center justify-center text-slate-500 dark:text-slate-400">
-            <EyeSlashIcon className="w-6 h-6" />
+      {/* Main Content Grids or Empty State */}
+      {!hasVisibleInCurrentScale ? (
+        <div className="py-16 px-6 text-center rounded-2xl bg-[var(--surface)] border border-dashed border-[var(--border-strong)] space-y-4">
+          <div className="w-11 h-11 mx-auto rounded-xl bg-[var(--surface-elevated)] border border-[var(--border)] flex items-center justify-center text-[var(--fg-muted)]">
+            <EyeSlashIcon className="w-5 h-5" />
           </div>
-          <div>
-            <h3 className="text-lg font-bold text-slate-700 dark:text-slate-200">
-              All Metrics Are Currently Hidden
+          <div className="space-y-1">
+            <h3 className="font-display text-lg font-semibold text-[var(--fg)]">
+              {scaleFilter === 'all'
+                ? 'All metrics are hidden'
+                : `No visible metrics in ${SECTION_META[scaleFilter].label}`}
             </h3>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto mt-1">
-              You have hidden all time progress bars and categories. Click the button below to restore all cards to the dashboard.
+            <p className="text-sm text-[var(--fg-muted)] max-w-md mx-auto">
+              Restore hidden cards or switch back to another scale to keep tracking live time.
             </p>
           </div>
-          {onShowAllCards && (
-            <button
-              type="button"
-              onClick={onShowAllCards}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-sky-500 hover:bg-sky-600 text-white shadow-md shadow-sky-500/20 transition-all cursor-pointer"
-            >
-              <ResetIcon className="w-4 h-4" />
-              <span>Restore All Metrics</span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            {scaleFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => onScaleFilterChange('all')}
+                className="min-h-[42px] px-4 rounded-xl text-xs font-semibold bg-[var(--surface-elevated)] text-[var(--fg)] border border-[var(--border-strong)] transition-colors cursor-pointer"
+              >
+                View All Scales
+              </button>
+            )}
+            {onShowAllCards && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (scaleFilter !== 'all' && onShowCategoryCards) {
+                    onShowCategoryCards(scaleFilter);
+                  } else {
+                    onShowAllCards();
+                  }
+                  onToast?.('Metrics restored');
+                }}
+                className="min-h-[42px] px-4 rounded-xl text-xs font-semibold bg-[var(--accent)] text-[#000000] hover:opacity-90 transition-opacity inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ResetIcon className="w-3.5 h-3.5" />
+                <span>Restore Metrics</span>
+              </button>
+            )}
+          </div>
         </div>
       ) : (
-        <div className="space-y-12">
-          {(Object.keys(groupedConfigs) as SectionId[]).map((section) => {
+        <div className="space-y-10 sm:space-y-12">
+          {sectionsToRender.map((section) => {
             const isCategoryHidden = hiddenSections.includes(section);
             const configs = groupedConfigs[section];
-            const visibleConfigs = configs.filter(c => !hiddenUnits.includes(c.id));
-            const hiddenUnitsCount = configs.length - visibleConfigs.length;
+            const visibleConfigs = configs.filter((c) => !hiddenUnits.includes(c.id));
+            const hiddenCount = configs.length - visibleConfigs.length;
 
-            // When a category is hidden, or if all its cards are hidden, IT COMPLETELY DISAPPEARS!
-            if (isCategoryHidden || visibleConfigs.length === 0) {
-              return null;
-            }
+            if (isCategoryHidden || visibleConfigs.length === 0) return null;
+            const meta = SECTION_META[section];
 
-            // Normal rendering with active cards:
             return (
-              <div key={section}>
-                <div className="flex items-center justify-between mb-4">
-                  <div className="flex items-center gap-3">
-                    <h2 className="text-lg sm:text-xl font-bold text-slate-600 dark:text-slate-300 uppercase tracking-widest font-mono border-b-2 border-slate-200 dark:border-slate-700 pb-1 pr-2">
-                      {sectionTitles[section]}
-                    </h2>
-                    <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-semibold">
-                      {visibleConfigs.length}/{configs.length}
-                    </span>
+              <section key={section} aria-labelledby={`section-${section}`}>
+                <div className="flex items-end justify-between gap-4 mb-4">
+                  <div className="min-w-0">
+                    <div className="flex items-baseline gap-2.5">
+                      <h2
+                        id={`section-${section}`}
+                        className="font-display text-base sm:text-lg font-semibold tracking-tight text-[var(--fg)]"
+                      >
+                        {meta.label}
+                      </h2>
+                      <span className="text-xs font-mono tabular-nums text-[var(--fg-subtle)]">
+                        {visibleConfigs.length}/{configs.length}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--fg-subtle)] mt-0.5 truncate hidden sm:block">
+                      {meta.description}
+                    </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    {hiddenUnitsCount > 0 && onShowCategoryCards && (
-                      <button
-                        type="button"
-                        onClick={() => onShowCategoryCards(section)}
-                        className="text-[11px] px-2 py-1 rounded-md text-sky-600 dark:text-sky-400 hover:underline flex items-center gap-1 font-medium"
-                        title={`Unhide ${hiddenUnitsCount} cards in ${sectionTitles[section]}`}
-                      >
-                        <EyeIcon className="w-3 h-3" />
-                        <span>Unhide {hiddenUnitsCount}</span>
-                      </button>
-                    )}
-
-                    {onToggleSectionVisibility && (
-                      <button
-                        type="button"
-                        onClick={() => onToggleSectionVisibility(section)}
-                        className="text-[11px] px-2.5 py-1 rounded-lg text-slate-500 dark:text-slate-400 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors flex items-center gap-1 font-medium"
-                        title={`Hide entire ${sectionTitles[section]} category`}
-                        aria-label={`Hide ${sectionTitles[section]} category`}
-                      >
-                        <EyeSlashIcon className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Hide Category</span>
-                      </button>
-                    )}
-                  </div>
+                  {!isFocusMode && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      {hiddenCount > 0 && onShowCategoryCards && (
+                        <button
+                          type="button"
+                          onClick={() => onShowCategoryCards(section)}
+                          className="min-h-[32px] px-2 text-xs font-medium text-[var(--accent)] hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        >
+                          <EyeIcon className="w-3.5 h-3.5" />
+                          <span>Show {hiddenCount}</span>
+                        </button>
+                      )}
+                      {onToggleSectionVisibility && scaleFilter === 'all' && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleSectionVisibility(section)}
+                          className="min-h-[32px] px-2.5 rounded-lg text-xs font-medium text-[var(--fg-subtle)] hover:text-[var(--fg)] hover:bg-[var(--surface)] transition-colors inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                          aria-label={`Hide ${meta.label}`}
+                        >
+                          <EyeSlashIcon className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">Hide</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                <div className={`grid gap-4 sm:gap-6 ${gridLayoutClasses[settings.visualizationMode]}`}>
+                <div className={`grid gap-3.5 sm:gap-4 ${GRID_LAYOUT_CLASSES[settings.visualizationMode]}`}>
                   {visibleConfigs.map((config) => (
-                    <VisualizationCard 
+                    <VisualizationCard
                       key={config.id}
                       config={config}
                       currentTime={currentTime}
                       settings={settings}
-                      onMaximize={setMaximizedConfigId}
-                      onShare={setShareConfig}
-                      onHide={handleCardHideClick}
+                      onMaximize={onSelectItem}
+                      onShare={onShare}
+                      onHide={isFocusMode ? undefined : handleCardHideClick}
                     />
                   ))}
                 </div>
-              </div>
+              </section>
             );
           })}
         </div>
       )}
 
-      {/* Confirmation Modal when hide button is clicked on the card itself */}
-      {cardToHideConfirm && createPortal(
-        <div 
-          className="fixed inset-0 z-[10000] overflow-y-auto bg-slate-950/70 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn"
-          onClick={() => setCardToHideConfirm(null)}
-        >
-          <div 
-            onClick={(e) => e.stopPropagation()} 
-            className="w-full max-w-md bg-white dark:bg-slate-800 rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-4"
+      {/* Hide Card Confirmation Modal */}
+      {cardToHideConfirm &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[10000] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn"
+            onClick={() => setCardToHideConfirm(null)}
           >
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-3">
-                <div 
-                  className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow-sm"
-                  style={{ 
-                    backgroundColor: `${settings.customColors[cardToHideConfirm.id] || cardToHideConfirm.baseColor}20`,
-                    color: settings.customColors[cardToHideConfirm.id] || cardToHideConfirm.baseColor
-                  }}
-                >
-                  {cardToHideConfirm.icon({ className: 'w-6 h-6' })}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="hide-dialog-title"
+              className="w-full max-w-sm rounded-2xl bg-[var(--surface)] border border-[var(--border-strong)] p-5 sm:p-6 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border border-[var(--border)] bg-[var(--surface-elevated)]"
+                    style={{
+                      color: settings.customColors[cardToHideConfirm.id] || cardToHideConfirm.baseColor,
+                    }}
+                  >
+                    {cardToHideConfirm.icon({ className: 'w-5 h-5' })}
+                  </div>
+                  <div className="min-w-0">
+                    <h3
+                      id="hide-dialog-title"
+                      className="font-display text-base font-semibold text-[var(--fg)] truncate"
+                    >
+                      Hide {cardToHideConfirm.label}?
+                    </h3>
+                    <p className="text-xs text-[var(--fg-subtle)]">
+                      {SECTION_META[cardToHideConfirm.section].label}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-                    Hide "{cardToHideConfirm.label}" Card?
-                  </h3>
-                  <span className="text-xs text-slate-500 dark:text-slate-400 capitalize">
-                    Category: {sectionTitles[cardToHideConfirm.section]}
-                  </span>
+                <button
+                  type="button"
+                  onClick={() => setCardToHideConfirm(null)}
+                  className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--fg-subtle)] hover:text-[var(--fg)] hover:bg-[var(--surface-elevated)] cursor-pointer"
+                  aria-label="Cancel"
+                >
+                  <XMarkIcon className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-sm text-[var(--fg-muted)] leading-relaxed">
+                This card will be removed from your Overview grid. You can restore it anytime from the visibility menu or Customize tab.
+              </p>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setCardToHideConfirm(null)}
+                  className="min-h-[40px] px-4 rounded-xl text-xs font-medium text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-elevated)] transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmHideCard}
+                  className="min-h-[40px] px-4 rounded-xl text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-black transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <EyeSlashIcon className="w-3.5 h-3.5" />
+                  <span>Hide Card</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {/* Focused Detail Modal (Centered on Desktop, Bottom Sheet on Mobile) */}
+      {selectedConfig &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-md flex items-end md:items-center justify-center p-0 md:p-6 animate-fadeIn"
+            onClick={() => onSelectItem(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-label={`${selectedConfig.label} detail view`}
+              className="w-full md:max-w-3xl max-h-[92vh] overflow-y-auto rounded-t-3xl md:rounded-2xl bg-[var(--surface)] border-t md:border border-[var(--border-strong)] shadow-2xl flex flex-col animate-sheetUp md:animate-fadeIn pb-safe"
+            >
+              {/* Drag indicator for mobile */}
+              <div className="md:hidden flex justify-center pt-2.5 pb-1">
+                <span className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+              </div>
+
+              {/* Detail Toolbar */}
+              <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-3 border-b border-[var(--border)]">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => cycleMetric(-1)}
+                    className="min-w-[36px] min-h-[36px] px-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-xs font-medium text-[var(--fg-muted)] hover:text-[var(--fg)] transition-colors cursor-pointer"
+                    aria-label="Previous metric"
+                  >
+                    Prev
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => cycleMetric(1)}
+                    className="min-w-[36px] min-h-[36px] px-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-xs font-medium text-[var(--fg-muted)] hover:text-[var(--fg)] transition-colors cursor-pointer"
+                    aria-label="Next metric"
+                  >
+                    Next
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onShare(selectedConfig)}
+                    className="min-h-[36px] px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-xs font-medium text-[var(--fg)] hover:border-[var(--accent)] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <ShareIcon className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    <span>Share</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectItem(null)}
+                    className="w-9 h-9 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[var(--fg-muted)] hover:text-[var(--fg)] flex items-center justify-center transition-colors cursor-pointer"
+                    aria-label="Close detail view"
+                  >
+                    <XMarkIcon className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setCardToHideConfirm(null)}
-                className="p-1 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
-                title="Cancel"
-              >
-                <XMarkIcon className="w-5 h-5" />
-              </button>
+
+              {/* Live Visualization Stage */}
+              <div className="p-5 sm:p-8 flex-1 flex items-center justify-center">
+                <VisualizationCard
+                  config={selectedConfig}
+                  currentTime={currentTime}
+                  settings={settings}
+                  isMaximized={true}
+                  onClose={() => onSelectItem(null)}
+                  onShare={onShare}
+                />
+              </div>
+
+              {/* Inline Mode Switcher inside Detail View */}
+              <div className="px-4 sm:px-6 py-3 border-t border-[var(--border)] bg-[var(--bg)]/60 flex items-center justify-between gap-3 overflow-x-auto">
+                <span className="text-xs text-[var(--fg-subtle)] whitespace-nowrap shrink-0 hidden sm:inline">
+                  View mode
+                </span>
+                <div className="inline-flex items-center gap-1 mx-auto sm:mx-0">
+                  {MODE_OPTIONS.map(({ id, Icon }) => {
+                    const isActive = settings.visualizationMode === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => onModeChange(id)}
+                        aria-pressed={isActive}
+                        className={`min-h-[36px] px-2.5 sm:px-3 rounded-lg flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-[var(--surface-elevated)] text-[var(--fg)] border border-[var(--border-strong)]'
+                            : 'text-[var(--fg-subtle)] hover:text-[var(--fg)] border border-transparent'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">{MODE_META[id].shortLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
-
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Are you sure you want to hide the <strong className="text-slate-900 dark:text-white font-semibold">{cardToHideConfirm.label}</strong> progress card from your dashboard?
-            </p>
-
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-700/40 border border-slate-200 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2">
-              <EyeIcon className="w-4 h-4 text-sky-500 shrink-0" />
-              <span>
-                You can easily unhide it anytime using the <strong>Customize Visibility</strong> toolbar or in <strong>Settings</strong>.
-              </span>
-            </div>
-
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setCardToHideConfirm(null)}
-                className="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmHideCard}
-                className="px-4 py-2 rounded-xl text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 shadow-md shadow-amber-600/20 transition-all flex items-center gap-1.5 cursor-pointer"
-              >
-                <EyeSlashIcon className="w-4 h-4" />
-                <span>Hide Card</span>
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
-
-      {/* Maximized View Modal Overlay */}
-      {maximizedConfig && createPortal(
-        <div className="fixed inset-0 z-[9999] overflow-y-auto bg-slate-900/80 backdrop-blur-sm" onClick={() => setMaximizedConfigId(null)}>
-          <div className="flex min-h-full items-center justify-center p-4 sm:p-6">
-            <div onClick={(e) => e.stopPropagation()} className="w-full max-w-4xl flex justify-center animate-fadeIn">
-              <VisualizationCard
-                config={maximizedConfig}
-                currentTime={currentTime}
-                settings={settings}
-                isMaximized={true}
-                onClose={() => setMaximizedConfigId(null)}
-                onShare={setShareConfig}
-                onHide={handleCardHideClick}
-              />
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
-
-      {/* Share & Open Graph Modal */}
-      {shareConfig && (
-        <ShareModal
-          config={shareConfig}
-          settings={settings}
-          isOpen={!!shareConfig}
-          onClose={() => setShareConfig(null)}
-        />
-      )}
-    </>
+          </div>,
+          document.body,
+        )}
+    </div>
   );
 };
 

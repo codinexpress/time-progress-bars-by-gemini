@@ -1,5 +1,4 @@
-
-import React, { useState } from 'react';
+import React, { useRef } from 'react';
 import { TimeOrbitProps } from '../types';
 
 const TimeOrbit: React.FC<TimeOrbitProps> = ({
@@ -7,124 +6,79 @@ const TimeOrbit: React.FC<TimeOrbitProps> = ({
   percentage,
   details,
   icon,
-  planetColor = '#0ea5e9',
-  orbitColor = '#e2e8f0',
-  textColor = 'text-slate-700 dark:text-slate-300', 
+  planetColor = '#38bdf8',
+  orbitColor = '#27272a',
   mainValueColor,
   isMaximized = false,
   sizeClassName,
   decimalPlaces,
 }) => {
-  const clampedPercentage = Math.max(0, Math.min(100, percentage));
-  
-  // State to track cumulative rotations to prevent "rewind" on wrap-around
-  const [rotationState, setRotationState] = useState({
-    prevPercentage: clampedPercentage,
-    rotations: 0
-  });
+  const clamped = Math.max(0, Math.min(100, percentage));
 
-  // Derived state pattern: Update state during render if props change
-  // This ensures the render uses the correct cumulative angle immediately without a 1-frame lag
-  if (Math.abs(clampedPercentage - rotationState.prevPercentage) > 0.001) {
-    let newRotations = rotationState.rotations;
-    const prev = rotationState.prevPercentage;
-    const current = clampedPercentage;
-
-    // Threshold of 50% change indicates a wrap-around
-    if (prev > 80 && current < 20) {
-      newRotations += 1;
-    } else if (prev < 20 && current > 80) {
-      newRotations -= 1;
+  // Track cumulative rotations via ref (avoids illegal setState during render)
+  const trackerRef = useRef({ prev: clamped, rotations: 0 });
+  const prev = trackerRef.current.prev;
+  if (Math.abs(clamped - prev) > 0.001) {
+    if (prev > 80 && clamped < 20) {
+      trackerRef.current.rotations += 1;
+    } else if (prev < 20 && clamped > 80) {
+      trackerRef.current.rotations -= 1;
     }
-
-    setRotationState({
-      prevPercentage: current,
-      rotations: newRotations
-    });
+    trackerRef.current.prev = clamped;
   }
 
-  // Use rotations from state (current render or updated state)
-  const currentRotations = rotationState.rotations;
-
-  // Calculate total angle: 0% = 0 degrees, 100% = 360 degrees.
-  // We add full rotations (360 * rotations) to keep the value monotonic.
-  const angle = (currentRotations * 360) + (clampedPercentage / 100) * 360; 
-  
-  const radius = 40; 
-  const planetRadius = 6;
-  const strokeWidth = 6;
-  const viewBoxSize = 100; 
-  const center = viewBoxSize / 2;
-
-  const percentageColor = mainValueColor || planetColor;
-
-  const defaultSizeClass = "w-36 h-36 sm:w-40 sm:h-40";
-  const containerSizeClass = sizeClassName || defaultSizeClass;
-
-  const labelTextSize = isMaximized ? 'text-xl sm:text-2xl' : 'text-sm sm:text-md';
-  const iconSize = isMaximized ? 'w-8 h-8' : 'w-6 h-6';
-  const percentTextSize = isMaximized ? 'text-4xl sm:text-5xl' : 'text-2xl';
-  const detailTextSize = isMaximized ? 'text-lg' : 'text-xs';
+  const angle = trackerRef.current.rotations * 360 + (clamped / 100) * 360;
+  const radius = 40;
+  const strokeWidth = 5;
+  const center = 50;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference * (1 - clamped / 100);
+  const valueColor = mainValueColor || planetColor;
+  const containerSize = sizeClassName || (isMaximized ? 'w-60 h-60 sm:w-72 sm:h-72' : 'w-32 h-32 sm:w-36 sm:h-36');
 
   return (
-    <div className={`p-4 flex flex-col items-center ${textColor} w-full`}>
-      <div className="flex items-center space-x-2 mb-3">
-        {icon && <span className={iconSize}>{icon}</span>}
-        <span className={`${labelTextSize} font-bold uppercase tracking-wide`}>{label}</span>
+    <div className={`${isMaximized ? 'w-full' : 'p-5'} flex flex-col items-center gap-4`}>
+      <div className={`flex items-center gap-2 ${isMaximized ? '' : 'self-start pr-20'}`}>
+        {icon && <span style={{ color: planetColor }}>{icon}</span>}
+        <span className={`font-display font-semibold text-[var(--fg)] ${isMaximized ? 'text-2xl sm:text-3xl' : 'text-sm sm:text-base'}`}>
+          {label}
+        </span>
       </div>
 
-      <div className={`relative ${containerSizeClass}`}>
-        {/* 
-          Rotate -90deg so 0deg starts at 12 o'clock.
-          The planet starts at (radius, 0) relative to center, which is 3 o'clock in SVG space.
-          -90 rotation brings 3 o'clock to 12 o'clock.
-        */}
-        <svg viewBox={`0 0 ${viewBoxSize} ${viewBoxSize}`} className="w-full h-full transform -rotate-90 drop-shadow-md">
+      <div className={`relative ${containerSize}`}>
+        <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
+          <circle cx={center} cy={center} r={radius} stroke={orbitColor} strokeWidth={strokeWidth} fill="none" />
           <circle
             cx={center}
             cy={center}
             r={radius}
-            stroke={orbitColor}
+            stroke={planetColor}
             strokeWidth={strokeWidth}
+            strokeLinecap="round"
             fill="none"
-            className="opacity-50"
+            strokeDasharray={circumference}
+            strokeDashoffset={dashOffset}
           />
-          
-          {/* Group centered in viewbox */}
           <g transform={`translate(${center}, ${center})`}>
-            {/* 
-              Rotating group - rotates around (0,0) which is now the center of SVG.
-              We animate the rotation angle to follow the orbit path.
-            */}
-            <g 
-              style={{ transform: `rotate(${angle}deg)` }}
-              className="transition-transform duration-500 ease-out"
-            >
-               {/* Planet offset by radius (starts at 3 o'clock relative to rotation group) */}
-               <circle
-                cx={radius}
-                cy={0}
-                r={planetRadius}
-                fill={planetColor}
-                stroke="white"
-                strokeWidth="2"
-                strokeOpacity="0.5"
-              />
+            <g style={{ transform: `rotate(${angle}deg)` }}>
+              <circle cx={radius} cy={0} r={4.5} fill="var(--bg)" stroke={planetColor} strokeWidth={2.5} />
             </g>
           </g>
         </svg>
-        <div 
-          className={`absolute inset-0 flex items-center justify-center ${percentTextSize} font-bold font-mono`}
-          style={{ color: percentageColor }}
+        <div
+          className={`absolute inset-0 flex items-center justify-center font-mono font-semibold tabular-nums ${
+            isMaximized ? 'text-3xl sm:text-5xl' : 'text-lg sm:text-xl'
+          }`}
+          style={{ color: valueColor }}
         >
-          {clampedPercentage.toFixed(decimalPlaces)}%
+          {clamped.toFixed(decimalPlaces)}%
         </div>
       </div>
-      
+
       {details && (
-        <div className={`mt-3 ${detailTextSize} text-center space-y-1 w-full ${textColor} opacity-80`}>
-          <p><span className="font-semibold opacity-70">Elapsed:</span> <span className="font-mono">{details.elapsed}</span></p>
-          <p><span className="font-semibold opacity-70">Remaining:</span> <span className="font-mono">{details.remaining}</span></p>
+        <div className={`w-full flex items-center justify-between gap-2 text-xs font-mono tabular-nums ${isMaximized ? 'max-w-md pt-4 border-t border-[var(--border)] text-sm' : 'pt-3 border-t border-[var(--border)]'}`}>
+          <span className="text-[var(--fg-muted)] truncate">{details.elapsed}</span>
+          <span className="text-[var(--fg-subtle)] shrink-0">{details.remaining} left</span>
         </div>
       )}
     </div>

@@ -1,210 +1,355 @@
-
-import React, { useState, useEffect } from 'react';
-import ColorCustomizer from './components/ColorCustomizer';
+import React, { useState, useEffect, useCallback } from 'react';
+import TabNavigation from './components/TabNavigation';
+import Dashboard from './components/Dashboard';
+import SettingsDisplay from './components/SettingsDisplay';
 import CommentSection from './components/CommentSection';
 import FeedbackSection from './components/FeedbackSection';
-import SettingsDisplay from './components/SettingsDisplay';
-import TabNavigation from './components/TabNavigation';
 import AboutSection from './components/AboutSection';
-import Dashboard from './components/Dashboard';
 import ShareModal from './components/ShareModal';
 import { DEFAULT_PROGRESS_CONFIGS } from './config/progressConfig';
-import { EyeIcon, ShareIcon } from './components/Icons';
-import { ActiveTab } from './types';
+import {
+  CommunitySubTab,
+  CustomizeSubTab,
+  NavTab,
+  ProgressItemConfig,
+  ScaleFilter,
+  TimeUnitId,
+} from './types';
 import { useAppSettings } from './hooks/useAppSettings';
 import { useFeedback } from './hooks/useFeedback';
-import { getUrlParam, setUrlParam } from './utils/urlUtils';
-import { getOgImageUrl, getUserTimezoneOffset, formatUtcOffsetString, resolveTimezoneOffset } from './utils/ogUtils';
+import {
+  buildDeepLinkParts,
+  buildDeepLinkUrl,
+  buildOgImageUrl,
+  getRouteMeta,
+  parseDeepLink,
+} from './utils/deepLinks';
+import { formatUtcOffsetString, resolveTimezoneOffset } from './utils/ogUtils';
+import { syncBrowserUrl } from './utils/urlUtils';
 
 const App: React.FC = () => {
-  const { 
-    settings, 
-    updateSetting, 
-    updateColor, 
+  const {
+    settings,
+    updateSetting,
+    updateColor,
     updateDecimalOverride,
     toggleUnitVisibility,
     toggleSectionVisibility,
     showAllCards,
     hideAllCards,
     showCategoryCards,
-    resetColors, 
-    resetAllSettings 
+    resetColors,
+    resetAllSettings,
   } = useAppSettings();
 
-  const { 
-    visitorCount, 
-    feedbackData, 
-    isLoading: isLoadingFeedback, 
-    error: feedbackError, 
-    handleLikeToggle, 
-    handleRate 
+  const {
+    visitorCount,
+    feedbackData,
+    isLoading: isLoadingFeedback,
+    error: feedbackError,
+    handleLikeToggle,
+    handleRate,
   } = useFeedback();
 
-  // Initialize state from URL params or default
-  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
-    const tabParam = getUrlParam('tab');
-    const validTabs: ActiveTab[] = ['visualizations', 'settings', 'colors', 'comments', 'feedback', 'about'];
-    return (tabParam && validTabs.includes(tabParam as ActiveTab)) 
-      ? (tabParam as ActiveTab) 
-      : 'visualizations';
-  });
+  // Initialize unified deep-link state from current URL once
+  const initialRoute = typeof window !== 'undefined'
+    ? parseDeepLink(window.location.pathname, window.location.search)
+    : parseDeepLink('/', '');
 
-  const [isFocusMode, setIsFocusMode] = useState(() => {
-    const focusParam = getUrlParam('focus');
-    return focusParam === 'true' || focusParam === '1';
-  });
+  const [activeTab, setActiveTab] = useState<NavTab>(initialRoute.tab);
+  const [customizeSubTab, setCustomizeSubTab] = useState<CustomizeSubTab>(initialRoute.customizeSubTab);
+  const [communitySubTab, setCommunitySubTab] = useState<CommunitySubTab>(initialRoute.communitySubTab);
+  const [selectedItemId, setSelectedItemId] = useState<TimeUnitId | null>(initialRoute.item);
+  const [scaleFilter, setScaleFilter] = useState<ScaleFilter>(initialRoute.scale);
+  const [isFocusMode, setIsFocusMode] = useState<boolean>(initialRoute.focus);
 
-  const [isAppShareOpen, setIsAppShareOpen] = useState(false);
+  // Share sheet state
+  const [isShareOpen, setIsShareOpen] = useState(false);
+  const [shareUnitOverride, setShareUnitOverride] = useState<ProgressItemConfig | null>(null);
 
-  // Sync URL when activeTab changes
+  // Subtle toast notification
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+  }, []);
+
   useEffect(() => {
-    setUrlParam('tab', activeTab === 'visualizations' ? null : activeTab);
-  }, [activeTab]);
+    if (!toastMessage) return;
+    const t = setTimeout(() => setToastMessage(null), 2600);
+    return () => clearTimeout(t);
+  }, [toastMessage]);
 
-  // Sync URL when focus mode changes
+  // Listen to browser Back / Forward (popstate)
   useEffect(() => {
-    setUrlParam('focus', isFocusMode ? 'true' : null);
-  }, [isFocusMode]);
+    const handlePopState = () => {
+      const next = parseDeepLink(window.location.pathname, window.location.search);
+      setActiveTab(next.tab);
+      setCustomizeSubTab(next.customizeSubTab);
+      setCommunitySubTab(next.communitySubTab);
+      setSelectedItemId(next.item);
+      setScaleFilter(next.scale);
+      setIsFocusMode(next.focus);
+      if (next.mode) updateSetting('visualizationMode', next.mode);
+      if (next.theme) updateSetting('theme', next.theme);
+      if (next.tz) updateSetting('timezone', next.tz);
+      if (next.weekStart !== null) updateSetting('weekStartDay', next.weekStart);
+      if (next.birth) updateSetting('birthDate', next.birth);
+      if (next.color && next.item) updateColor(next.item, next.color);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [updateSetting, updateColor]);
 
-  // Dynamically update document head title and Open Graph meta tags
+  // Build current canonical deep-link descriptor
+  const activeColor = selectedItemId ? settings.customColors[selectedItemId] || null : null;
+  const activeTzParam = settings.timezone !== 'auto' ? settings.timezone : null;
+
+  // Single authoritative URL sync (push on intentional navigation)
+  const pushOrReplaceRoute = useCallback(
+    (push: boolean, overrides: Partial<{
+      tab: NavTab;
+      customizeSubTab: CustomizeSubTab;
+      communitySubTab: CommunitySubTab;
+      item: TimeUnitId | null;
+      scale: ScaleFilter;
+      focus: boolean;
+    }> = {}) => {
+      const tab = overrides.tab ?? activeTab;
+      const item = overrides.item !== undefined ? overrides.item : selectedItemId;
+      const parts = buildDeepLinkParts({
+        tab,
+        customizeSubTab: overrides.customizeSubTab ?? customizeSubTab,
+        communitySubTab: overrides.communitySubTab ?? communitySubTab,
+        item,
+        scale: overrides.scale ?? scaleFilter,
+        mode: settings.visualizationMode,
+        theme: settings.theme,
+        tz: activeTzParam,
+        weekStart: settings.weekStartDay,
+        birth: settings.birthDate,
+        color: item ? settings.customColors[item] || null : null,
+        focus: overrides.focus ?? isFocusMode,
+      });
+      syncBrowserUrl(parts.pathname, parts.search, push);
+    },
+    [
+      activeTab,
+      customizeSubTab,
+      communitySubTab,
+      selectedItemId,
+      scaleFilter,
+      isFocusMode,
+      settings.visualizationMode,
+      settings.theme,
+      activeTzParam,
+      settings.weekStartDay,
+      settings.birthDate,
+      settings.customColors,
+    ],
+  );
+
+  // Sync URL whenever modifier settings change
   useEffect(() => {
-    const itemParam = getUrlParam('item');
-    const matchedConfig = itemParam ? DEFAULT_PROGRESS_CONFIGS.find(c => c.id === itemParam) : null;
+    pushOrReplaceRoute(false);
+  }, [pushOrReplaceRoute]);
 
-    let pageTitle = 'Time Flux - Real-Time Existence Tracker';
-    let pageDesc = 'Visualize the flow of existence across second, minute, hour, day, week, month, year, decade, and century with live progress bars.';
-
-    if (matchedConfig) {
-      pageTitle = `${matchedConfig.label} Progress | Time Flux`;
-      pageDesc = `Live real-time progress of ${matchedConfig.label} on Time Flux. Track the passage of time accurately.`;
-    } else if (activeTab !== 'visualizations') {
-      pageTitle = `${activeTab.charAt(0).toUpperCase() + activeTab.slice(1)} | Time Flux`;
-    }
-
-    document.title = pageTitle;
-
-    // Update dynamic OG tags in DOM
+  // Dynamically update document <title>, canonical, Open Graph, and Twitter Card meta tags
+  useEffect(() => {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const activeOffset = resolveTimezoneOffset(settings.timezone);
-    const tzParam = getUrlParam('tz') || formatUtcOffsetString(activeOffset);
-    const vParam = getUrlParam('v') || null;
+    const offsetMinutes = resolveTimezoneOffset(settings.timezone);
+    const tzForOg = formatUtcOffsetString(offsetMinutes);
 
-    const ogImgUrl = getOgImageUrl({
-      item: matchedConfig?.id || null,
-      tab: activeTab !== 'visualizations' ? activeTab : null,
+    const routeState = {
+      tab: activeTab,
+      customizeSubTab,
+      communitySubTab,
+      item: selectedItemId,
+      scale: scaleFilter,
       mode: settings.visualizationMode,
       theme: settings.theme,
-      tz: tzParam,
-      v: vParam,
-      origin: origin,
-    });
+      tz: activeTzParam,
+      weekStart: settings.weekStartDay,
+      birth: settings.birthDate,
+      color: activeColor,
+      focus: isFocusMode,
+      v: null,
+    };
 
-    const ogTitleEl = document.querySelector('meta[property="og:title"]');
-    if (ogTitleEl) ogTitleEl.setAttribute('content', pageTitle);
+    const meta = getRouteMeta(
+      { ...routeState, tz: tzForOg },
+      Date.now(),
+    );
+    const canonicalUrl = buildDeepLinkUrl(routeState, origin);
+    const ogImgUrl = buildOgImageUrl({ ...routeState, tz: tzForOg }, origin);
 
-    const ogDescEl = document.querySelector('meta[property="og:description"]');
-    if (ogDescEl) ogDescEl.setAttribute('content', pageDesc);
+    document.title = meta.title;
 
-    const ogImgEl = document.querySelector('meta[property="og:image"]');
-    if (ogImgEl) ogImgEl.setAttribute('content', ogImgUrl);
+    const setMeta = (selector: string, attr: string, value: string, createAttrs?: Record<string, string>) => {
+      let el = document.querySelector(selector);
+      if (!el && createAttrs) {
+        el = document.createElement(createAttrs.tag || 'meta');
+        Object.entries(createAttrs).forEach(([k, v]) => {
+          if (k !== 'tag') el!.setAttribute(k, v);
+        });
+        document.head.appendChild(el);
+      }
+      if (el) el.setAttribute(attr, value);
+    };
 
-    const ogUrlEl = document.querySelector('meta[property="og:url"]');
-    if (ogUrlEl) {
-      ogUrlEl.setAttribute('content', window.location.href);
-    } else {
-      const newOgUrl = document.createElement('meta');
-      newOgUrl.setAttribute('property', 'og:url');
-      newOgUrl.setAttribute('content', window.location.href);
-      document.head.appendChild(newOgUrl);
+    setMeta('meta[name="description"]', 'content', meta.description);
+    setMeta('link[rel="canonical"]', 'href', canonicalUrl, { tag: 'link', rel: 'canonical' });
+    setMeta('meta[property="og:title"]', 'content', meta.title);
+    setMeta('meta[property="og:description"]', 'content', meta.description);
+    setMeta('meta[property="og:url"]', 'content', canonicalUrl);
+    setMeta('meta[property="og:image"]', 'content', ogImgUrl);
+    setMeta('meta[property="og:image:secure_url"]', 'content', ogImgUrl);
+    setMeta('meta[property="og:image:alt"]', 'content', meta.ogImageAlt);
+    setMeta('meta[name="twitter:title"]', 'content', meta.title);
+    setMeta('meta[name="twitter:description"]', 'content', meta.description);
+    setMeta('meta[name="twitter:image"]', 'content', ogImgUrl);
+    setMeta('meta[name="twitter:image:alt"]', 'content', meta.ogImageAlt);
+  }, [
+    activeTab,
+    customizeSubTab,
+    communitySubTab,
+    selectedItemId,
+    scaleFilter,
+    isFocusMode,
+    settings.visualizationMode,
+    settings.theme,
+    settings.timezone,
+    settings.weekStartDay,
+    settings.birthDate,
+    activeColor,
+    activeTzParam,
+  ]);
+
+  const handleTabChange = (nextTab: NavTab) => {
+    setActiveTab(nextTab);
+    if (nextTab !== 'overview') {
+      setSelectedItemId(null);
+      setIsFocusMode(false);
     }
+    pushOrReplaceRoute(true, {
+      tab: nextTab,
+      item: nextTab === 'overview' ? selectedItemId : null,
+      focus: nextTab === 'overview' ? isFocusMode : false,
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
-    const twitterTitleEl = document.querySelector('meta[name="twitter:title"]');
-    if (twitterTitleEl) twitterTitleEl.setAttribute('content', pageTitle);
+  const handleCustomizeSubTabChange = (sub: CustomizeSubTab) => {
+    setCustomizeSubTab(sub);
+    pushOrReplaceRoute(true, { tab: 'customize', customizeSubTab: sub });
+  };
 
-    const twitterDescEl = document.querySelector('meta[name="twitter:description"]');
-    if (twitterDescEl) twitterDescEl.setAttribute('content', pageDesc);
+  const handleCommunitySubTabChange = (sub: CommunitySubTab) => {
+    setCommunitySubTab(sub);
+    pushOrReplaceRoute(true, { tab: 'community', communitySubTab: sub });
+  };
 
-    const twitterImgEl = document.querySelector('meta[name="twitter:image"]');
-    if (twitterImgEl) twitterImgEl.setAttribute('content', ogImgUrl);
-  }, [activeTab, settings.visualizationMode, settings.theme]);
+  const handleSelectItem = (unitId: TimeUnitId | null) => {
+    setSelectedItemId(unitId);
+    pushOrReplaceRoute(true, { tab: 'overview', item: unitId });
+  };
+
+  const handleScaleChange = (nextScale: ScaleFilter) => {
+    setScaleFilter(nextScale);
+    pushOrReplaceRoute(false, { tab: 'overview', scale: nextScale });
+  };
+
+  const handleOpenGlobalShare = () => {
+    setShareUnitOverride(
+      selectedItemId ? DEFAULT_PROGRESS_CONFIGS.find((c) => c.id === selectedItemId) || null : null,
+    );
+    setIsShareOpen(true);
+  };
+
+  const handleOpenUnitShare = (config: ProgressItemConfig) => {
+    setShareUnitOverride(config);
+    setIsShareOpen(true);
+  };
 
   const handleResetAll = () => {
     resetAllSettings();
-    setActiveTab('visualizations');
+    setActiveTab('overview');
+    setCustomizeSubTab('general');
+    setCommunitySubTab('discussion');
+    setSelectedItemId(null);
+    setScaleFilter('all');
     setIsFocusMode(false);
-    // Clear app-level URL params
-    setUrlParam('tab', null);
-    setUrlParam('focus', null);
-    setUrlParam('item', null);
-    setUrlParam('mode', null);
+    syncBrowserUrl('/', '', false);
+    showToast('All settings reset to defaults');
   };
-  
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-slate-100 to-slate-200 dark:from-slate-950 dark:via-slate-900 dark:to-slate-800 flex flex-col items-center justify-start p-2 sm:p-4 lg:p-6 selection:bg-sky-500 selection:text-white text-slate-800 dark:text-slate-200 transition-colors duration-300">
-      <main className={`w-full transition-all duration-500 ease-in-out ${isFocusMode ? 'max-w-[98vw]' : 'max-w-6xl bg-white/80 dark:bg-slate-800/[.85] backdrop-blur-xl shadow-2xl rounded-3xl border border-slate-200/50 dark:border-slate-700/50'} p-4 sm:p-6 md:p-8 relative`}>
-        
-        {/* Header */}
-        {!isFocusMode && (
-          <header className="mb-8 text-center relative">
-            <div className="absolute top-0 right-0 flex items-center gap-2">
-              <button 
-                onClick={() => setIsAppShareOpen(true)}
-                className="text-xs font-medium bg-slate-200 dark:bg-slate-700/50 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 px-3 py-1.5 rounded-full transition-all flex items-center gap-1.5"
-                title="Share Time Flux Open Graph Card"
-              >
-                <ShareIcon className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Share</span>
-              </button>
-              <button 
-                onClick={() => setIsFocusMode(true)}
-                className="text-xs font-medium bg-slate-200 dark:bg-slate-700/50 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 px-3 py-1.5 rounded-full transition-all"
-                title="Enter Focus Mode"
-              >
-                Focus
-              </button>
-            </div>
-            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-sky-500 via-blue-500 to-teal-500 dark:from-sky-400 dark:via-cyan-400 dark:to-teal-400 pb-2 tracking-tight font-orbitron uppercase">
-              Time Flux
-            </h1>
-            <p className="text-slate-500 dark:text-slate-400 text-xs sm:text-sm mt-1 font-medium tracking-wide">VISUALIZE THE FLOW OF EXISTENCE</p>
-          </header>
-        )}
 
-        {/* Focus Mode Exit */}
-        {isFocusMode && (
-          <div className="mb-4 flex justify-end">
-             <button 
-              onClick={() => setIsFocusMode(false)}
-              className="text-xs font-bold bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 px-4 py-2 rounded-full transition-colors shadow-lg z-10 opacity-50 hover:opacity-100"
-            >
-              EXIT FOCUS
-            </button>
-          </div>
-        )}
-        
-        {/* Navigation Tabs */}
-        {!isFocusMode && (
-          <TabNavigation activeTab={activeTab} onTabChange={setActiveTab} />
-        )}
-        
-        {/* Main Content Area */}
-        <div className="py-2 min-h-[300px] animate-fadeIn">
-          {(activeTab === 'visualizations' || isFocusMode) && (
-            <Dashboard 
-              settings={settings} 
-              isFocusMode={isFocusMode} 
+  return (
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--fg)] transition-colors duration-200 flex flex-col">
+      {!isFocusMode && (
+        <TabNavigation
+          activeTab={activeTab}
+          onTabChange={handleTabChange}
+          onShare={handleOpenGlobalShare}
+        />
+      )}
+
+      {isFocusMode && (
+        <div className="fixed top-4 right-4 z-50 pt-safe">
+          <button
+            type="button"
+            onClick={() => {
+              setIsFocusMode(false);
+              pushOrReplaceRoute(false, { focus: false });
+            }}
+            className="min-h-[40px] px-4 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)]/85 backdrop-blur-md text-xs font-medium text-[var(--fg-muted)] hover:text-[var(--fg)] transition-colors cursor-pointer"
+          >
+            Exit Focus
+          </button>
+        </div>
+      )}
+
+      <main
+        className={`flex-1 w-full mx-auto transition-all ${
+          isFocusMode
+            ? 'max-w-[1600px] px-4 sm:px-8 py-12'
+            : 'max-w-7xl px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-24 md:pb-12'
+        }`}
+      >
+        <div key={activeTab} className="animate-fadeIn">
+          {(activeTab === 'overview' || isFocusMode) && (
+            <Dashboard
+              settings={settings}
+              isFocusMode={isFocusMode}
+              selectedItemId={selectedItemId}
+              scaleFilter={scaleFilter}
+              onSelectItem={handleSelectItem}
+              onScaleFilterChange={handleScaleChange}
+              onModeChange={(mode) => updateSetting('visualizationMode', mode)}
+              onThemeToggle={() => updateSetting('theme', settings.theme === 'dark' ? 'light' : 'dark')}
+              onEnterFocus={() => {
+                setIsFocusMode(true);
+                pushOrReplaceRoute(false, { focus: true });
+              }}
+              onShare={handleOpenUnitShare}
               onToggleUnitVisibility={toggleUnitVisibility}
               onToggleSectionVisibility={toggleSectionVisibility}
               onShowAllCards={showAllCards}
               onHideAllCards={hideAllCards}
               onShowCategoryCards={showCategoryCards}
+              onToast={showToast}
             />
           )}
-          
-          {!isFocusMode && activeTab === 'settings' && (
-             <SettingsDisplay 
+
+          {!isFocusMode && activeTab === 'customize' && (
+            <SettingsDisplay
               settings={settings}
+              activeSubTab={customizeSubTab}
+              onSubTabChange={handleCustomizeSubTabChange}
               onSettingChange={updateSetting}
+              onColorChange={updateColor}
+              onResetColors={() => {
+                resetColors();
+                showToast('Colors reset to defaults');
+              }}
               onResetAllSettings={handleResetAll}
               onDecimalOverrideChange={updateDecimalOverride}
               onToggleUnitVisibility={toggleUnitVisibility}
@@ -214,65 +359,109 @@ const App: React.FC = () => {
               onShowCategoryCards={showCategoryCards}
             />
           )}
-          
-          {!isFocusMode && activeTab === 'colors' && (
-            <ColorCustomizer
-              progressConfigs={DEFAULT_PROGRESS_CONFIGS}
-              customColors={settings.customColors}
-              onColorChange={updateColor}
-              onResetColors={resetColors}
-            />
-          )}
-          
-          {!isFocusMode && activeTab === 'comments' && (
-            <CommentSection 
-              appTheme={settings.theme} 
-            />
-          )}
-          
-          {!isFocusMode && activeTab === 'feedback' && (
-            <FeedbackSection
-              feedbackData={feedbackData}
-              onLikeToggle={handleLikeToggle}
-              onRate={handleRate}
-              isLoading={isLoadingFeedback}
-              error={feedbackError}
-              appTheme={settings.theme}
-            />
+
+          {!isFocusMode && activeTab === 'community' && (
+            <div className="max-w-3xl mx-auto space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <div>
+                  <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[var(--fg)]">
+                    Community
+                  </h1>
+                  <p className="text-sm text-[var(--fg-muted)] mt-1">
+                    Reflections, likes, and ratings from visitors across time zones.
+                  </p>
+                </div>
+                <div className="inline-flex items-center p-1 rounded-lg bg-[var(--surface)] border border-[var(--border)] self-start sm:self-auto">
+                  {(['discussion', 'ratings'] as CommunitySubTab[]).map((sub) => (
+                    <button
+                      key={sub}
+                      type="button"
+                      onClick={() => handleCommunitySubTabChange(sub)}
+                      className={`px-4 py-1.5 min-h-[36px] text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        communitySubTab === sub
+                          ? 'bg-[var(--surface-elevated)] text-[var(--fg)] border border-[var(--border-strong)]'
+                          : 'text-[var(--fg-muted)] hover:text-[var(--fg)] border border-transparent'
+                      }`}
+                    >
+                      {sub === 'discussion' ? 'Discussion' : 'Ratings & Likes'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {communitySubTab === 'discussion' ? (
+                <CommentSection appTheme={settings.theme} />
+              ) : (
+                <FeedbackSection
+                  feedbackData={feedbackData}
+                  onLikeToggle={handleLikeToggle}
+                  onRate={handleRate}
+                  isLoading={isLoadingFeedback}
+                  error={feedbackError}
+                  appTheme={settings.theme}
+                />
+              )}
+            </div>
           )}
 
           {!isFocusMode && activeTab === 'about' && (
-            <AboutSection />
+            <AboutSection
+              onExploreOverview={() => handleTabChange('overview')}
+              onSelectScale={(scale) => {
+                setActiveTab('overview');
+                setScaleFilter(scale);
+                pushOrReplaceRoute(true, { tab: 'overview', scale, item: null });
+              }}
+            />
           )}
         </div>
-        
-        {/* Footer */}
-        {!isFocusMode && (
-          <footer className="mt-12 sm:mt-16 text-center border-t border-slate-200 dark:border-slate-700/50 pt-8">
-            <div className="flex items-center justify-center space-x-2 text-xs font-medium text-slate-500 dark:text-slate-400/80 mb-3">
-                <EyeIcon className="w-4 h-4 text-sky-500" /> 
-                <span>
-                  {visitorCount !== null ? visitorCount.toLocaleString() : '...'} Visitors
-                </span>
-            </div>
-            <p className="text-xs text-slate-400 dark:text-slate-500">
-              Crafted with React, TypeScript & Tailwind CSS.
-              <br />
-              <span className="opacity-70 mt-1 inline-block">Version 2.8.0 - Dynamic Open Graph &amp; Deep Link Enabled</span>
-            </p>
-          </footer>
-        )}
-
-        {/* Global App Share Modal */}
-        {isAppShareOpen && (
-          <ShareModal
-            config={null}
-            settings={settings}
-            isOpen={isAppShareOpen}
-            onClose={() => setIsAppShareOpen(false)}
-          />
-        )}
       </main>
+
+      {!isFocusMode && (
+        <footer className="hidden md:block border-t border-[var(--border)]">
+          <div className="mx-auto flex max-w-7xl items-center justify-between px-6 lg:px-8 py-6 text-xs text-[var(--fg-subtle)]">
+            <div className="flex items-center gap-2">
+              <span className="font-display font-semibold text-[var(--fg-muted)]">Time Flux</span>
+              <span aria-hidden="true">·</span>
+              <span>15 live scales from milliseconds to lifetime</span>
+            </div>
+            <div className="flex items-center gap-3 tabular-nums font-mono">
+              {visitorCount !== null && (
+                <span>{visitorCount.toLocaleString()} visitors</span>
+              )}
+            </div>
+          </div>
+        </footer>
+      )}
+
+      {/* Intent-Aware Share Modal / Mobile Bottom Sheet */}
+      {isShareOpen && (
+        <ShareModal
+          config={shareUnitOverride}
+          settings={settings}
+          routeContext={{
+            tab: activeTab,
+            customizeSubTab,
+            communitySubTab,
+            scale: scaleFilter,
+            focus: isFocusMode,
+          }}
+          isOpen={isShareOpen}
+          onClose={() => setIsShareOpen(false)}
+          onToast={showToast}
+        />
+      )}
+
+      {/* Transient Feedback Toast */}
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[110000] px-4 py-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--fg)] text-xs font-medium shadow-xl whitespace-nowrap animate-fadeIn"
+        >
+          {toastMessage}
+        </div>
+      )}
     </div>
   );
 };

@@ -1,4 +1,3 @@
-
 import { ProgressItemConfig } from '../types';
 import {
   getSecondDetails, getMinuteDetails, getHourDetails, getHeartbeatDetails,
@@ -6,169 +5,66 @@ import {
   getMonthDetails, getQuarterDetails, getYearDetails, getSeasonDetails,
   getDecadeDetails, getCenturyDetails, getLifeDetails,
 } from '../utils/timeUtils';
+import { TIME_UNITS_META } from '../utils/timeMath';
 import {
   SecondIcon, MinuteIcon, HourIcon, HeartPulseIcon,
   DayIcon, SunIcon, WeekIcon, MoonIcon,
   MonthIcon, QuarterIcon, YearIcon, SeasonIcon,
-  DecadeIcon, CenturyIcon, LifeIcon
+  DecadeIcon, CenturyIcon, LifeIcon,
 } from '../components/Icons';
 
+const makeConfig = (
+  id: keyof typeof TIME_UNITS_META,
+  getDetails: ProgressItemConfig['getDetails'],
+  icon: ProgressItemConfig['icon'],
+): ProgressItemConfig => {
+  const meta = TIME_UNITS_META[id];
+  return {
+    id: meta.id,
+    label: meta.label,
+    section: meta.section,
+    getDetails,
+    icon,
+    baseColor: meta.baseColor,
+    description: meta.description,
+    gridConfig: { rows: meta.gridRows, cols: meta.gridCols },
+    pixelGridLegend: meta.pixelLegend,
+  };
+};
+
 export const DEFAULT_PROGRESS_CONFIGS: ReadonlyArray<ProgressItemConfig> = [
-  // Micro Time: Second, Minute, Hour, Heartbeats
-  { 
-    id: 'second', 
-    label: 'Second', 
-    section: 'micro', 
-    getDetails: getSecondDetails, 
-    icon: (props) => SecondIcon(props), 
-    baseColor: '#14b8a6',
-    gridConfig: { rows: 10, cols: 10 }, // 100cs (Percentage view)
-    pixelGridLegend: '1 pixel = 10 milliseconds'
-  },
-  { 
-    id: 'minute', 
-    label: 'Minute', 
-    section: 'micro', 
-    getDetails: getMinuteDetails, 
-    icon: (props) => MinuteIcon(props), 
-    baseColor: '#06b6d4',
-    gridConfig: { rows: 6, cols: 10 }, // 60 Seconds
-    pixelGridLegend: '1 pixel = 1 second'
-  },
-  { 
-    id: 'hour', 
-    label: 'Hour', 
-    section: 'micro', 
-    getDetails: getHourDetails, 
-    icon: (props) => HourIcon(props), 
-    baseColor: '#3b82f6',
-    gridConfig: { rows: 6, cols: 10 }, // 60 Minutes
-    pixelGridLegend: '1 pixel = 1 minute'
-  },
-  { 
-    id: 'heartbeat', 
-    label: 'Heartbeat', 
-    section: 'micro', 
-    getDetails: getHeartbeatDetails, 
-    icon: (props) => HeartPulseIcon(props), 
-    baseColor: '#ef4444',
-    gridConfig: { rows: 10, cols: 10 }, // 100%
-    pixelGridLegend: '1 pixel = 1% of cycle'
-  },
+  // Micro
+  makeConfig('second', getSecondDetails, (props) => SecondIcon(props)),
+  makeConfig('minute', getMinuteDetails, (props) => MinuteIcon(props)),
+  makeConfig('hour', getHourDetails, (props) => HourIcon(props)),
+  makeConfig('heartbeat', getHeartbeatDetails, (props) => HeartPulseIcon(props)),
+  // Cyclical
+  makeConfig('day', getDayDetails, (props) => DayIcon(props)),
+  makeConfig('daylight', getDaylightDetails, (props) => SunIcon(props)),
+  makeConfig('week', getWeekDetails, (props) => WeekIcon(props)),
+  makeConfig('moon', getMoonPhaseDetails, (props) => MoonIcon(props)),
+  // Macro
+  makeConfig('month', getMonthDetails, (props) => MonthIcon(props)),
+  makeConfig('quarter', getQuarterDetails, (props) => QuarterIcon(props)),
+  makeConfig('year', getYearDetails, (props) => YearIcon(props)),
+  makeConfig('season', getSeasonDetails, (props) => SeasonIcon(props)),
+  // Mega
+  makeConfig('decade', getDecadeDetails, (props) => DecadeIcon(props)),
+  makeConfig('century', getCenturyDetails, (props) => CenturyIcon(props)),
+  makeConfig('life', getLifeDetails, (props) => LifeIcon(props)),
+];
 
-  // Cyclical Time: Day, Daylight, Week, Moon Phase
-  { 
-    id: 'day', 
-    label: 'Day', 
-    section: 'cyclical', 
-    getDetails: getDayDetails, 
-    icon: (props) => DayIcon(props), 
-    baseColor: '#0ea5e9',
-    gridConfig: { rows: 4, cols: 6 }, // 24 Hours
-    pixelGridLegend: '1 pixel = 1 hour'
-  },
-  { 
-    id: 'daylight', 
-    label: 'Daylight', 
-    section: 'cyclical', 
-    getDetails: getDaylightDetails, 
-    icon: (props) => SunIcon(props), 
-    baseColor: '#f59e0b',
-    gridConfig: { rows: 10, cols: 10 }, // 100%
-    pixelGridLegend: '1 pixel = 1% of daylight'
-  },
-  { 
-    id: 'week', 
-    label: 'Week', 
-    section: 'cyclical', 
-    getDetails: getWeekDetails, 
-    icon: (props) => WeekIcon(props), 
-    baseColor: '#10b981',
-    gridConfig: { rows: 1, cols: 7 }, // 7 Days
-    pixelGridLegend: '1 pixel = 1 day'
-  },
-  { 
-    id: 'moon', 
-    label: 'Moon Phase', 
-    section: 'cyclical', 
-    getDetails: getMoonPhaseDetails, 
-    icon: (props) => MoonIcon(props), 
-    baseColor: '#94a3b8',
-    gridConfig: { rows: 5, cols: 6 }, // 30 Days (Approx cycle)
-    pixelGridLegend: '1 pixel ≈ 1 day'
-  },
-
-  // Macro Time: Month, Quarter, Year, Season
-  { 
-    id: 'month', 
-    label: 'Month', 
-    section: 'macro', 
-    getDetails: getMonthDetails, 
-    icon: (props) => MonthIcon(props), 
-    baseColor: '#8b5cf6',
-    gridConfig: { rows: 5, cols: 7 }, // 35 Slots (Covers max 31 days)
-    pixelGridLegend: '1 pixel = 1 day'
-  },
-  { 
-    id: 'quarter', 
-    label: 'Quarter', 
-    section: 'macro', 
-    getDetails: getQuarterDetails, 
-    icon: (props) => QuarterIcon(props), 
-    baseColor: '#f97316',
-    gridConfig: { rows: 7, cols: 13 }, // 91 Days (Approx 3 months)
-    pixelGridLegend: '1 pixel ≈ 1 day'
-  },
-  { 
-    id: 'year', 
-    label: 'Year', 
-    section: 'macro', 
-    getDetails: getYearDetails, 
-    icon: (props) => YearIcon(props), 
-    baseColor: '#f43f5e',
-    gridConfig: { rows: 14, cols: 26 }, // 364 Days (52 weeks * 7) - close approximation to 365
-    pixelGridLegend: '1 pixel ≈ 1 day'
-  },
-  { 
-    id: 'season', 
-    label: 'Season', 
-    section: 'macro', 
-    getDetails: getSeasonDetails, 
-    icon: (props) => SeasonIcon(props), 
-    baseColor: '#84cc16',
-    gridConfig: { rows: 7, cols: 13 }, // 91 Days (Approx 3 months)
-    pixelGridLegend: '1 pixel ≈ 1 day'
-  },
-
-  // Mega Time: Decade, Century, Life Progress
-  { 
-    id: 'decade', 
-    label: 'Decade', 
-    section: 'mega', 
-    getDetails: getDecadeDetails, 
-    icon: (props) => DecadeIcon(props), 
-    baseColor: '#6366f1',
-    gridConfig: { rows: 2, cols: 5 }, // 10 Years
-    pixelGridLegend: '1 pixel = 1 year'
-  },
-  { 
-    id: 'century', 
-    label: 'Century', 
-    section: 'mega', 
-    getDetails: getCenturyDetails, 
-    icon: (props) => CenturyIcon(props), 
-    baseColor: '#64748b',
-    gridConfig: { rows: 10, cols: 10 }, // 100 Years
-    pixelGridLegend: '1 pixel = 1 year'
-  },
-  { 
-    id: 'life', 
-    label: 'Life Progress', 
-    section: 'mega', 
-    getDetails: getLifeDetails, 
-    icon: (props) => LifeIcon(props), 
-    baseColor: '#db2777',
-    gridConfig: { rows: 10, cols: 10 }, // 100 Years (Standard cap)
-    pixelGridLegend: '1 pixel = 1 year'
-  },
+export const CURATED_COLOR_PRESETS: ReadonlyArray<{ name: string; color: string }> = [
+  { name: 'Sky', color: '#38bdf8' },
+  { name: 'Teal', color: '#2dd4bf' },
+  { name: 'Emerald', color: '#34d399' },
+  { name: 'Lime', color: '#a3e635' },
+  { name: 'Amber', color: '#fbbf24' },
+  { name: 'Orange', color: '#fb923c' },
+  { name: 'Rose', color: '#fb7185' },
+  { name: 'Pink', color: '#f472b6' },
+  { name: 'Violet', color: '#a78bfa' },
+  { name: 'Indigo', color: '#818cf8' },
+  { name: 'Crimson', color: '#f87171' },
+  { name: 'Silver', color: '#cbd5e1' },
 ];

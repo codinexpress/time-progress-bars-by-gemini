@@ -2,27 +2,48 @@ import React from 'react';
 import { CurrentTimeDisplayProps } from '../types';
 import { getTimezoneDisplayName } from '../utils/ogUtils';
 
-const CurrentTimeDisplay: React.FC<CurrentTimeDisplayProps> = ({ currentTime, timezone = 'auto' }) => {
-  const dateOptions: Intl.DateTimeFormatOptions = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
-  const timeOptions: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true };
+const CurrentTimeDisplay: React.FC<CurrentTimeDisplayProps> = ({
+  currentTime,
+  timezone = 'auto',
+  visibleCount,
+  totalCount,
+}) => {
+  const dateStr = currentTime.toLocaleDateString('en-US', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+  const timeStr = currentTime.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
   const tzLabel = getTimezoneDisplayName(timezone);
 
   return (
-    <div className="text-center mb-8 p-6 bg-white/50 dark:bg-slate-800/50 rounded-2xl shadow-sm border border-slate-200/50 dark:border-slate-700/50 backdrop-blur-sm relative">
-      <div className="inline-flex items-center gap-1.5 px-3 py-1 mb-2 rounded-full bg-slate-100 dark:bg-slate-700/60 border border-slate-200 dark:border-slate-600/60 text-[11px] font-mono font-medium text-slate-600 dark:text-slate-300">
-        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-        <span>{tzLabel}</span>
+    <section className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 pb-6 border-b border-[var(--border)]">
+      <div>
+        <div
+          className="font-mono text-4xl sm:text-5xl lg:text-6xl font-semibold tracking-tight text-[var(--fg)] tabular-nums leading-none"
+          aria-live="off"
+        >
+          {timeStr}
+        </div>
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm text-[var(--fg-muted)]">
+          <span>{dateStr}</span>
+          <span aria-hidden="true" className="text-[var(--fg-subtle)]">·</span>
+          <span>{tzLabel}</span>
+        </div>
       </div>
-      <p 
-        className="text-4xl sm:text-5xl md:text-6xl font-bold text-slate-800 dark:text-slate-100 tracking-wider font-mono tabular-nums"
-        aria-live="polite"
-      >
-        {currentTime.toLocaleTimeString('en-US', timeOptions)}
-      </p>
-      <p className="text-sm sm:text-base font-medium text-sky-600 dark:text-sky-400 mt-2 uppercase tracking-widest">
-        {currentTime.toLocaleDateString('en-US', dateOptions)}
-      </p>
-    </div>
+
+      {typeof visibleCount === 'number' && typeof totalCount === 'number' && (
+        <div className="text-xs font-mono tabular-nums text-[var(--fg-subtle)] sm:text-right">
+          {visibleCount} of {totalCount} horizons active
+        </div>
+      )}
+    </section>
   );
 };
 

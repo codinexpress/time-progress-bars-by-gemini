@@ -1,7 +1,7 @@
-
 import React from 'react';
 import { ColorCustomizerProps } from '../types';
-import { ResetIcon } from './Icons'; // Import ResetIcon
+import { CURATED_COLOR_PRESETS } from '../config/progressConfig';
+import { ResetIcon } from './Icons';
 
 const ColorCustomizer: React.FC<ColorCustomizerProps> = ({
   progressConfigs,
@@ -9,49 +9,110 @@ const ColorCustomizer: React.FC<ColorCustomizerProps> = ({
   onColorChange,
   onResetColors,
 }) => {
-
   return (
-    <div className="space-y-4 p-1">
-      {progressConfigs.map((config) => {
-        const currentHexColor = customColors[config.id] || config.baseColor;
-        return (
-          <div 
-            key={config.id} 
-            className="flex flex-col sm:flex-row sm:items-center sm:justify-between p-3 rounded-md bg-slate-100 dark:bg-slate-700/50 shadow"
-          >
-            <label 
-              htmlFor={`color-picker-${config.id}`} 
-              className="text-sm font-medium text-slate-700 dark:text-slate-200 mb-2 sm:mb-0 flex items-center"
-            >
-              {config.icon({ className: 'w-5 h-5 mr-2', color: currentHexColor })}
-              {config.label}:
-            </label>
-            <div className="flex items-center space-x-2">
-              <input
-                type="color"
-                id={`color-picker-${config.id}`}
-                value={currentHexColor}
-                onChange={(e) => onColorChange(config.id, e.target.value)}
-                className="w-10 h-10 sm:w-8 sm:h-8 rounded-md border border-slate-300 dark:border-slate-600 cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-1 focus:ring-offset-slate-100 dark:focus:ring-offset-slate-700"
-                aria-label={`Select color for ${config.label}`}
-                title={`Current color: ${currentHexColor}`}
-              />
-              <span className="text-xs text-slate-500 dark:text-slate-400 font-mono select-all" style={{ color: currentHexColor }}>
-                {currentHexColor}
-              </span>
-            </div>
-          </div>
-        );
-      })}
-      <div className="pt-4 flex justify-end">
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-base font-semibold text-[var(--fg)]">
+            Metric Accent Colors
+          </h2>
+          <p className="text-xs text-[var(--fg-muted)] mt-0.5">
+            Pick an AMOLED-tuned preset or choose any custom hex color for each unit.
+          </p>
+        </div>
         <button
+          type="button"
           onClick={onResetColors}
-          className="px-4 py-2 text-xs sm:text-sm rounded-md text-white bg-rose-500 hover:bg-rose-600 focus:outline-none focus:ring-2 focus:ring-rose-400 dark:bg-rose-600 dark:hover:bg-rose-700 transition-colors flex items-center space-x-1.5"
+          className="min-h-[38px] px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-xs font-medium text-[var(--fg-muted)] hover:text-[var(--fg)] transition-colors inline-flex items-center gap-1.5 self-start sm:self-auto cursor-pointer whitespace-nowrap"
           aria-label="Reset all unit colors to default"
         >
-          <ResetIcon className="w-4 h-4" />
-          <span>Reset All Colors to Default</span>
+          <ResetIcon className="w-3.5 h-3.5" />
+          <span>Reset Colors</span>
         </button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {progressConfigs.map((config) => {
+          const currentHex = (customColors[config.id] || config.baseColor).toLowerCase();
+          const isCustom = Boolean(
+            customColors[config.id] &&
+              customColors[config.id]!.toLowerCase() !== config.baseColor.toLowerCase(),
+          );
+
+          return (
+            <div
+              key={config.id}
+              className="p-4 rounded-2xl bg-[var(--bg)] border border-[var(--border)] space-y-3"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <label
+                  htmlFor={`color-picker-${config.id}`}
+                  className="flex items-center gap-2.5 min-w-0 cursor-pointer"
+                >
+                  <span
+                    className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border border-[var(--border)] bg-[var(--surface)]"
+                    style={{ color: currentHex }}
+                  >
+                    {config.icon({ className: 'w-4 h-4', color: currentHex })}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-[var(--fg)] truncate">
+                      {config.label}
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-[var(--fg-subtle)]">
+                      {currentHex}
+                      {isCustom ? ' · custom' : ''}
+                    </div>
+                  </div>
+                </label>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {isCustom && (
+                    <button
+                      type="button"
+                      onClick={() => onColorChange(config.id, config.baseColor)}
+                      className="min-h-[32px] px-2 text-[11px] font-medium text-[var(--fg-subtle)] hover:text-[var(--fg)] transition-colors cursor-pointer"
+                      aria-label={`Reset ${config.label} color`}
+                    >
+                      Default
+                    </button>
+                  )}
+                  <input
+                    type="color"
+                    id={`color-picker-${config.id}`}
+                    value={currentHex}
+                    onChange={(e) => onColorChange(config.id, e.target.value)}
+                    className="w-9 h-9 rounded-lg border border-[var(--border-strong)] bg-transparent cursor-pointer p-0.5"
+                    aria-label={`Select color for ${config.label}`}
+                  />
+                </div>
+              </div>
+
+              {/* Curated AMOLED preset swatches */}
+              <div className="flex items-center flex-wrap gap-1.5 pt-1">
+                {CURATED_COLOR_PRESETS.map((preset) => {
+                  const isSelected = currentHex === preset.color.toLowerCase();
+                  return (
+                    <button
+                      key={preset.name}
+                      type="button"
+                      onClick={() => onColorChange(config.id, preset.color)}
+                      title={`${preset.name} (${preset.color})`}
+                      aria-label={`Set ${config.label} to ${preset.name}`}
+                      aria-pressed={isSelected}
+                      className={`w-6 h-6 rounded-full transition-transform cursor-pointer border ${
+                        isSelected
+                          ? 'scale-110 border-[var(--fg)] ring-2 ring-[var(--accent)]/40'
+                          : 'border-white/15 hover:scale-110'
+                      }`}
+                      style={{ backgroundColor: preset.color }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

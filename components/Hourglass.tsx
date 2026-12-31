@@ -1,5 +1,4 @@
-
-import React from 'react';
+import React, { useId } from 'react';
 import { HourglassProps } from '../types';
 
 const Hourglass: React.FC<HourglassProps> = ({
@@ -7,103 +6,78 @@ const Hourglass: React.FC<HourglassProps> = ({
   percentage,
   details,
   icon,
-  sandColor = '#f59e0b',
-  frameColor = '#94a3b8',
-  textColor = 'text-slate-700 dark:text-slate-300', 
-  mainValueColor, 
+  sandColor = '#fbbf24',
+  frameColor = '#3f3f46',
+  mainValueColor,
   isMaximized = false,
-  sizeClassName,
   decimalPlaces,
 }) => {
-  const clampedPercentage = Math.max(0, Math.min(100, percentage));
-  const viewBoxWidth = 100;
-  const viewBoxHeight = 150;
+  const clamped = Math.max(0, Math.min(100, percentage));
+  const uid = useId().replace(/:/g, '');
+  const maskTop = `hgTop-${uid}`;
+  const maskBot = `hgBot-${uid}`;
 
-  const neckY = viewBoxHeight / 2;
-  const bulbWidth = viewBoxWidth * 0.8; 
-  const neckWidth = viewBoxWidth * 0.1;
-  const bulbHeight = (viewBoxHeight / 2) * 0.85;
-  const framePadding = 5; 
+  const viewW = 100;
+  const viewH = 140;
+  const neckY = viewH / 2;
+  const pad = 8;
+  const innerWidth = viewW - pad * 2; // Fixed: full bulb width (84px) with zero clipping gap
+  const neckHalf = 4;
+  const bulbHeight = neckY - pad;
 
-  const topSandY = neckY - bulbHeight * (1 - clampedPercentage / 100);
-  const topSandFillHeight = bulbHeight * (1 - clampedPercentage / 100);
-  
-  const bottomSandY = neckY;
-  const bottomSandFillHeight = bulbHeight * (clampedPercentage / 100);
+  const topRemaining = 1 - clamped / 100;
+  const topFillH = bulbHeight * topRemaining;
+  const topSandY = neckY - topFillH;
 
-  const topBulbPath = `M${framePadding},${framePadding} L${viewBoxWidth-framePadding},${framePadding} L${viewBoxWidth/2 + neckWidth/2},${neckY} L${viewBoxWidth/2 - neckWidth/2},${neckY} Z`;
-  const bottomBulbPath = `M${viewBoxWidth/2 - neckWidth/2},${neckY} L${viewBoxWidth/2 + neckWidth/2},${neckY} L${viewBoxWidth-framePadding},${viewBoxHeight-framePadding} L${framePadding},${viewBoxHeight-framePadding} Z`;
-  
-  const percentageColor = mainValueColor || sandColor;
-  
-  const maskIdTop = `hourglassMaskTop-${label.replace(/\s+/g, '-')}-${isMaximized ? 'max' : 'min'}`;
-  const maskIdBottom = `hourglassMaskBottom-${label.replace(/\s+/g, '-')}-${isMaximized ? 'max' : 'min'}`;
+  const botFillH = bulbHeight * (clamped / 100);
+  const botSandY = viewH - pad - botFillH;
 
-  // Determine sizes
-  const labelTextSize = isMaximized ? 'text-xl sm:text-2xl' : 'text-sm sm:text-md';
-  const iconSize = isMaximized ? 'w-8 h-8' : 'w-5 h-5 sm:w-6 sm:h-6';
-  // Slightly increased font size for percentage as it is now standalone
-  const percentTextSize = isMaximized ? 'text-4xl sm:text-6xl' : 'text-xl sm:text-2xl';
-  const detailTextSize = isMaximized ? 'text-sm sm:text-lg' : 'text-xs';
+  const topBulbPath = `M${pad},${pad} L${viewW - pad},${pad} L${viewW / 2 + neckHalf},${neckY} L${viewW / 2 - neckHalf},${neckY} Z`;
+  const botBulbPath = `M${viewW / 2 - neckHalf},${neckY} L${viewW / 2 + neckHalf},${neckY} L${viewW - pad},${viewH - pad} L${pad},${viewH - pad} Z`;
 
-  // Scale the container size - Adjusted to ensure it fits on mobile screens vertically with text below
-  const containerStyle = isMaximized 
-    ? { width: 'min(60vh, 60vw)', height: 'min(90vh, 90vw)', maxHeight: '400px', maxWidth: '266px' }
-    : { width: '60px', height: '90px' }; // Base aspect ratio roughly 1:1.5
+  const valueColor = mainValueColor || sandColor;
 
   return (
-    <div className={`p-4 flex flex-col items-center ${textColor} w-full`}>
-      <div className="flex items-center space-x-2 mb-3">
-        {icon && <span className={iconSize}>{icon}</span>}
-        <span className={`${labelTextSize} font-bold uppercase tracking-wide`}>{label}</span>
+    <div className={`${isMaximized ? 'w-full' : 'p-5'} flex flex-col items-center gap-4`}>
+      <div className={`flex items-center gap-2 ${isMaximized ? '' : 'self-start pr-20'}`}>
+        {icon && <span style={{ color: sandColor }}>{icon}</span>}
+        <span className={`font-display font-semibold text-[var(--fg)] ${isMaximized ? 'text-2xl sm:text-3xl' : 'text-sm sm:text-base'}`}>
+          {label}
+        </span>
       </div>
 
-      <div className="relative" style={containerStyle}>
-        <svg viewBox={`0 0 ${viewBoxWidth} ${viewBoxHeight}`} className="w-full h-full drop-shadow-sm">
+      <div className={isMaximized ? 'w-44 h-64 sm:w-52 sm:h-72' : 'w-20 h-28'}>
+        <svg viewBox={`0 0 ${viewW} ${viewH}`} className="w-full h-full">
           <defs>
-            <mask id={maskIdTop}>
-              <path d={topBulbPath} fill="white" />
-            </mask>
-            <mask id={maskIdBottom}>
-              <path d={bottomBulbPath} fill="white" />
-            </mask>
+            <clipPath id={maskTop}>
+              <path d={topBulbPath} />
+            </clipPath>
+            <clipPath id={maskBot}>
+              <path d={botBulbPath} />
+            </clipPath>
           </defs>
 
-          <path d={topBulbPath} stroke={frameColor} strokeWidth="3" fill="none" />
-          <path d={bottomBulbPath} stroke={frameColor} strokeWidth="3" fill="none" />
-          
-          <rect
-            x={framePadding} 
-            y={topSandY}
-            width={bulbWidth} 
-            height={topSandFillHeight}
-            fill={sandColor}
-            className="transition-all duration-150 ease-linear"
-            mask={`url(#${maskIdTop})`}
-          />
+          <rect x={pad} y={topSandY} width={innerWidth} height={topFillH} fill={sandColor} clipPath={`url(#${maskTop})`} />
+          <rect x={pad} y={botSandY} width={innerWidth} height={botFillH} fill={sandColor} clipPath={`url(#${maskBot})`} />
 
-          <rect
-            x={framePadding} 
-            y={bottomSandY} 
-            width={bulbWidth} 
-            height={bottomSandFillHeight} 
-            fill={sandColor}
-            className="transition-all duration-150 ease-linear"
-            mask={`url(#${maskIdBottom})`}
-          />
+          <path d={topBulbPath} stroke={frameColor} strokeWidth="2.5" strokeLinejoin="round" fill="none" />
+          <path d={botBulbPath} stroke={frameColor} strokeWidth="2.5" strokeLinejoin="round" fill="none" />
+          <line x1={pad - 3} y1={pad} x2={viewW - pad + 3} y2={pad} stroke={frameColor} strokeWidth="3.5" strokeLinecap="round" />
+          <line x1={pad - 3} y1={viewH - pad} x2={viewW - pad + 3} y2={viewH - pad} stroke={frameColor} strokeWidth="3.5" strokeLinecap="round" />
         </svg>
       </div>
 
-      <div 
-        className={`${percentTextSize} font-bold font-mono mt-2 sm:mt-4`}
-        style={{ color: percentageColor }}
+      <div
+        className={`font-mono font-semibold tabular-nums ${isMaximized ? 'text-4xl sm:text-5xl' : 'text-xl sm:text-2xl'}`}
+        style={{ color: valueColor }}
       >
-        {clampedPercentage.toFixed(decimalPlaces)}%
+        {clamped.toFixed(decimalPlaces)}%
       </div>
-      
+
       {details && (
-        <div className={`mt-3 ${detailTextSize} text-center space-y-1 w-full ${textColor} opacity-80`}>
-          <p><span className="font-semibold opacity-70">Remaining:</span> <span className="font-mono">{details.remaining}</span></p>
+        <div className={`w-full flex items-center justify-between gap-2 text-xs font-mono tabular-nums ${isMaximized ? 'max-w-md pt-4 border-t border-[var(--border)] text-sm' : 'pt-3 border-t border-[var(--border)]'}`}>
+          <span className="text-[var(--fg-muted)] truncate">{details.elapsed}</span>
+          <span className="text-[var(--fg-subtle)] shrink-0">{details.remaining} left</span>
         </div>
       )}
     </div>
